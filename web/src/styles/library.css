@@ -57,7 +57,6 @@
 .yy-template-workmonth-title .yy-input { min-width: 0; height: 32px; font-size: 13px; }
 .yy-save-template-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
 .yy-save-template-option { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--yy-border); border-radius: 8px; background: var(--yy-bg-muted); cursor: pointer; }
-.yy-save-template-option.compact { margin-top: 10px; padding: 9px 10px; background: var(--yy-bg); }
 .yy-save-template-option input { margin-top: 3px; flex: none; accent-color: var(--yy-primary); }
 .yy-save-template-option span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .yy-save-template-option strong { font-size: 13px; font-weight: 500; color: var(--yy-text); }

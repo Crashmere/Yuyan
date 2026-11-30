@@ -9,7 +9,6 @@ const request = saveTemplateRequest.value!
 const name = ref(request.defaultName)
 const workMonthEnabled = ref(request.suggestWorkMonth)
 const titlePattern = ref('{YYYY}年{M}月')
-const cleanWorkMonth = ref(true)
 const saving = ref(false)
 const failure = ref('')
 const nameInput = ref<HTMLInputElement | null>(null)
@@ -50,7 +49,7 @@ async function submit() {
                 enabled: true,
                 titlePattern: titlePattern.value.trim() || '{YYYY}年{M}月',
               },
-              cleanWorkMonth: cleanWorkMonth.value,
+              cleanWorkMonth: true,
             }
           : {}),
       },
@@ -91,7 +90,7 @@ function onKeydown(e: KeyboardEvent) {
           <input v-model="workMonthEnabled" type="checkbox" />
           <span>
             <strong>按工作月生成</strong>
-            <small>新建文档时选择年月，自动生成日历范围与 W1–W5 工作周</small>
+            <small>新建文档时选择年月，自动生成日历与工作周框架</small>
           </span>
         </label>
 
@@ -104,14 +103,6 @@ function onKeydown(e: KeyboardEvent) {
             placeholder="{YYYY}年{M}月"
           />
           <p class="yy-save-template-hint">支持 {YYYY}、{M}、{MM}，示例：{{ exampleTitle }}</p>
-
-          <label class="yy-save-template-option compact">
-            <input v-model="cleanWorkMonth" type="checkbox" />
-            <span>
-              <strong>清理现有日历事件与各周内记录</strong>
-              <small>保留 TODO 等其余章节，只保存干净的月度框架</small>
-            </span>
-          </label>
         </div>
 
         <p v-if="failure" class="yy-save-template-error">{{ failure }}</p>
