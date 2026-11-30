@@ -24,6 +24,9 @@ func requireDocumentClient(r *http.Request, n doc.Node) error {
 			if n.Attrs["displayRange"] != nil && !slices.Contains(features, "calendar-display-range-v1") {
 				return fmt.Errorf("%w: 文档包含日历显示范围，请刷新页面或更新 yuyan-doc 后再保存", errBadRequest)
 			}
+			if workWeeks, _ := n.Attrs["workWeeks"].(bool); workWeeks && !slices.Contains(features, "calendar-work-weeks-v1") {
+				return fmt.Errorf("%w: 文档包含工作周显示设置，请刷新页面或更新 yuyan-doc 后再保存", errBadRequest)
+			}
 		}
 		if feature != "" && !slices.Contains(features, feature) {
 			return fmt.Errorf("%w: 文档包含%s，请刷新页面或更新 yuyan-doc 后再保存", errBadRequest, label)

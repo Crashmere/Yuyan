@@ -5,11 +5,11 @@ import { CalendarDate, parseDate, type DateValue } from '@internationalized/date
 import { CalendarRoot, CalendarGrid, CalendarGridHead, CalendarGridBody, CalendarGridRow, CalendarHeadCell, CalendarCell, CalendarCellTrigger } from 'reka-ui'
 import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import IconButton from '../ui/IconButton.vue'
-import { todayDate, unitBounds } from './dates'
+import { todayDate, unitBounds, workWeekInfo, type DateRangeMode } from './dates'
 import { animateCalendar } from './motion'
 import type { CalendarPrecision } from '../schema/calendar'
 
-const props = defineProps<{ reference: HTMLElement; start: string; end: string; precision: CalendarPrecision; side: 'start' | 'end'; selectingEnd: boolean }>()
+const props = defineProps<{ reference: HTMLElement; start: string; end: string; precision: DateRangeMode; side: 'start' | 'end'; selectingEnd: boolean }>()
 const emit = defineEmits<{ select: [date: string]; close: [] }>()
 const panel = ref<HTMLElement>()
 const position = ref<{ left: string; top: string; visibility: 'visible' | 'hidden' }>({ left: '0px', top: '0px', visibility: 'hidden' })
@@ -33,23 +33,29 @@ onMounted(() => {
 })
 onBeforeUnmount(() => { disposed = true; stopPositioning?.() })
 type View = 'day' | 'month' | 'year'
-const view = ref<View>(props.precision)
+const baseView = computed<View>(() => props.precision === 'workMonth' ? 'month' : props.precision)
+function endpointDate(value: string) {
+  if (props.precision !== 'workMonth') return value
+  const info = workWeekInfo(value)
+  return `${String(info.year).padStart(4, '0')}-${String(info.month).padStart(2, '0')}-01`
+}
+const view = ref<View>(baseView.value)
 const gridPanel = ref<HTMLElement>()
 let direction = 1
-const placeholder = shallowRef<DateValue>(parseDate(props.side === 'start' ? props.start : props.end))
+const placeholder = shallowRef<DateValue>(parseDate(endpointDate(props.side === 'start' ? props.start : props.end)))
 const hovered = ref('')
 const yearText = ref(String(placeholder.value.year))
 const yearError = ref(false)
 const min = new CalendarDate(1000, 1, 1), max = new CalendarDate(9999, 12, 31)
-const selected = computed(() => parseDate(props.side === 'start' || props.selectingEnd ? props.start : props.end))
+const selected = computed(() => parseDate(endpointDate(props.side === 'start' || props.selectingEnd ? props.start : props.end)))
 const yearBase = computed(() => 1000 + Math.floor((placeholder.value.year - 1000) / 12) * 12)
 const years = computed(() => Array.from({ length: 12 }, (_, i) => yearBase.value + i))
 const months = computed(() => Array.from({ length: 12 }, (_, i) => new CalendarDate(placeholder.value.year, i + 1, 1)))
 const today = todayDate()
 watch(() => [props.side, props.precision], () => {
-  view.value = props.precision
+  view.value = baseView.value
   hovered.value = ''
-  if (!props.selectingEnd) placeholder.value = parseDate(props.side === 'start' ? props.start : props.end)
+  if (!props.selectingEnd) placeholder.value = parseDate(endpointDate(props.side === 'start' ? props.start : props.end))
 })
 watch(placeholder, date => { yearText.value = String(date.year); yearError.value = false; hovered.value = '' })
 const pageLabel = computed(() => view.value === 'day' ? `${placeholder.value.year}年 ${placeholder.value.month}月` : view.value === 'month' ? `${placeholder.value.year}年` : `${yearBase.value}–${yearBase.value + 11}年`)
@@ -75,28 +81,30 @@ function chooseYear(year: number) {
   else { placeholder.value = placeholder.value.set({ year, day: 1 }); view.value = 'month' }
 }
 function chooseMonth(date: DateValue) {
-  if (props.precision === 'month') emit('select', date.toString())
+  if (props.precision === 'month' || props.precision === 'workMonth') emit('select', date.toString())
   else { placeholder.value = date; view.value = 'day' }
 }
 function selectDay(date: DateValue | undefined) {
   if (date) emit('select', date.toString())
 }
-function dateClasses(date: string, precision: CalendarPrecision = props.precision) {
+function dateClasses(date: string, precision: CalendarPrecision = baseView.value) {
   if (date < '1000-01-01' || date > '9999-12-31' || date.length !== 10) return {}
   const bounds = unitBounds(date, precision)
   const preview = props.selectingEnd && hovered.value
-  const a = props.start, b = preview ? hovered.value : props.end
-  const start = unitBounds(a < b ? a : b, props.precision).start
-  const end = unitBounds(a < b ? b : a, props.precision).end
+  const a = endpointDate(props.start), b = preview ? hovered.value : endpointDate(props.end)
+  const rangePrecision = baseView.value
+  const start = unitBounds(a < b ? a : b, rangePrecision).start
+  const end = unitBounds(a < b ? b : a, rangePrecision).end
+  const current = endpointDate(today)
   return {
     'in-range': bounds.start <= end && bounds.end >= start,
     'range-start': bounds.start <= start && bounds.end >= start,
     'range-end': bounds.start <= end && bounds.end >= end,
-    today: bounds.start <= today && bounds.end >= today,
+    today: bounds.start <= current && bounds.end >= current,
   }
 }
 function hover(date: string) { if (props.selectingEnd) hovered.value = date }
-function thisPage() { placeholder.value = parseDate(today); view.value = props.precision }
+function thisPage() { placeholder.value = parseDate(endpointDate(today)); view.value = baseView.value }
 function yearKey(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing) { event.preventDefault(); event.stopPropagation(); jumpYear() }
 }
@@ -110,7 +118,7 @@ function yearKey(event: KeyboardEvent) {
       <button type="button" class="yy-date-heading" :data-tip="view === 'day' ? '选择月份' : view === 'month' ? '选择年份' : undefined" @click="view = view === 'day' ? 'month' : 'year'">{{ pageLabel }}</button>
       <IconButton :label="view === 'day' ? '下个月' : view === 'month' ? '下一年' : '后十二年'" :disabled="!canNext" @click="move(1)"><ChevronRight :size="17" /></IconButton>
     </div>
-    <div class="yy-date-jump"><label><span>年份</span><input v-model="yearText" aria-label="跳转年份" inputmode="numeric" maxlength="4" :aria-invalid="yearError" @change="jumpYear" @keydown="yearKey" /></label><button type="button" @click="jumpYear">跳转</button><span class="yy-spacer"></span><button type="button" @click="thisPage">回到{{ precision === 'year' ? '今年' : '本月' }}</button></div>
+    <div class="yy-date-jump"><label><span>年份</span><input v-model="yearText" aria-label="跳转年份" inputmode="numeric" maxlength="4" :aria-invalid="yearError" @change="jumpYear" @keydown="yearKey" /></label><button type="button" @click="jumpYear">跳转</button><span class="yy-spacer"></span><button type="button" @click="thisPage">回到{{ precision === 'year' ? '今年' : precision === 'workMonth' ? '本工作月' : '本月' }}</button></div>
     <div class="yy-date-view"><div ref="gridPanel">
     <CalendarRoot v-if="view === 'day'" v-slot="{ grid, weekDays }" v-model:placeholder="placeholder" :model-value="selected" :min-value="min" :max-value="max" :week-starts-on="1" locale="zh-CN" fixed-weeks prevent-deselect class="yy-date-days" @update:model-value="selectDay">
       <CalendarGrid v-for="month in grid" :key="month.value.toString()" as="div" class="yy-date-grid" @mouseleave="hovered = ''">
@@ -118,10 +126,10 @@ function yearKey(event: KeyboardEvent) {
         <CalendarGridBody as="div"><CalendarGridRow v-for="(week, i) in month.rows" :key="i" as="div" class="yy-date-week"><CalendarCell v-for="date in week" :key="date.toString()" as="div" :date="date" class="yy-date-cell"><CalendarCellTrigger as="button" type="button" :day="date" :month="month.value" class="yy-date-day" :class="dateClasses(date.toString(), 'day')" @mouseenter="hover(date.toString())" /></CalendarCell></CalendarGridRow></CalendarGridBody>
       </CalendarGrid>
     </CalendarRoot>
-    <div v-else-if="view === 'month'" class="yy-date-units" @mouseleave="hovered = ''"><button v-for="date in months" :key="date.month" type="button" :aria-label="`${date.year}年${date.month}月`" :class="precision === 'month' ? dateClasses(date.toString(), 'month') : {}" @mouseenter="hover(date.toString())" @click="chooseMonth(date)">{{ date.month }}月</button></div>
+    <div v-else-if="view === 'month'" class="yy-date-units" @mouseleave="hovered = ''"><button v-for="date in months" :key="date.month" type="button" :aria-label="`${date.year}年${date.month}月`" :class="baseView === 'month' ? dateClasses(date.toString(), 'month') : {}" @mouseenter="hover(date.toString())" @click="chooseMonth(date)">{{ date.month }}月</button></div>
     <div v-else class="yy-date-units" @mouseleave="hovered = ''"><button v-for="year in years" :key="year" type="button" :aria-label="`${year}年`" :class="precision === 'year' ? dateClasses(`${year}-01-01`, 'year') : {}" @mouseenter="hover(`${year}-01-01`)" @click="chooseYear(year)">{{ year }}</button></div>
     </div></div>
-    <div class="yy-date-picker-foot">{{ yearError ? '请输入 1000–9999 之间的年份' : selectingEnd ? '再选结束日期，也可以选同一天' : view === precision ? '点击日期选择，可直接输入或跳转年月' : view === 'year' ? '选择年份后，再选择月份' : '选择月份后，再选择日期' }}</div>
+    <div class="yy-date-picker-foot">{{ yearError ? '请输入 1000–9999 之间的年份' : selectingEnd ? '再选结束日期，也可以选同一天' : view === baseView ? '点击日期选择，可直接输入或跳转年月' : view === 'year' ? '选择年份后，再选择月份' : '选择月份后，再选择日期' }}</div>
   </div>
 </template>
 

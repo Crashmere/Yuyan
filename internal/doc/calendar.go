@@ -24,6 +24,7 @@ type Calendar struct {
 	Center       string           `json:"center"`
 	Collapsed    bool             `json:"collapsed,omitempty"`
 	WorkdaysOnly bool             `json:"workdaysOnly,omitempty"`
+	WorkWeeks    bool             `json:"workWeeks,omitempty"`
 	CellWidth    *float64         `json:"cellWidth,omitempty"`
 	Width        *int             `json:"width,omitempty"`
 	DisplayRange *CalendarRange   `json:"displayRange,omitempty"`
@@ -46,7 +47,7 @@ func CalendarData(n Node) (Calendar, error) {
 		return c, err
 	}
 	invalid := errors.New("invalid calendar")
-	for _, key := range []string{"collapsed", "workdaysOnly"} {
+	for _, key := range []string{"collapsed", "workdaysOnly", "workWeeks"} {
 		if value, exists := n.Attrs[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return c, invalid

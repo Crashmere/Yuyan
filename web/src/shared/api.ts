@@ -225,7 +225,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     return body as T
   }
   const headers = new Headers(init.headers)
-  headers.set('X-Yuyan-Features', 'drawing-v1,calendar-v1,calendar-display-range-v1')
+  headers.set('X-Yuyan-Features', 'drawing-v1,calendar-v1,calendar-display-range-v1,calendar-work-weeks-v1')
   if ((init.method ?? 'GET') !== 'GET') headers.set('X-Yuyan-Client', clientId)
   let body = init.body
   if (init.json !== undefined) {

@@ -18,6 +18,18 @@ export interface PeriodGeometry {
   clippedEnd: boolean
 }
 
+export type DateRangeMode = CalendarPrecision | 'workMonth'
+
+export interface WorkWeekInfo {
+  year: number
+  month: number
+  week: number
+  monday: string
+  wednesday: string
+  friday: string
+  sunday: string
+}
+
 const DAY = 86_400_000
 const WEEKEND_WEIGHT = .18
 
@@ -50,6 +62,81 @@ export function addDays(value: string, days: number): string {
   return formatCalendarDate(date)
 }
 
+function mondayOf(value: string): string {
+  const date = parseCalendarDate(value)
+  return addDays(value, -((date.getUTCDay() + 6) % 7))
+}
+
+function firstWorkMonday(year: number, month: number): string {
+  const first = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`
+  const monday = mondayOf(first)
+  const wednesday = parseCalendarDate(addDays(monday, 2))
+  return wednesday.getUTCFullYear() === year && wednesday.getUTCMonth() + 1 === month ? monday : addDays(monday, 7)
+}
+
+export function workWeekInfo(value: string): WorkWeekInfo {
+  const monday = mondayOf(value)
+  const wednesday = addDays(monday, 2)
+  const wed = parseCalendarDate(wednesday)
+  const year = wed.getUTCFullYear()
+  const month = wed.getUTCMonth() + 1
+  const firstMonday = firstWorkMonday(year, month)
+  const week = Math.round((parseCalendarDate(monday).getTime() - parseCalendarDate(firstMonday).getTime()) / (7 * DAY)) + 1
+  return {
+    year,
+    month,
+    week,
+    monday,
+    wednesday,
+    friday: addDays(monday, 4),
+    sunday: addDays(monday, 6),
+  }
+}
+
+export function workMonthBounds(year: number, month: number): { start: string; end: string } {
+  const start = firstWorkMonday(year, month)
+  const lastDate = new Date(0)
+  lastDate.setUTCHours(0, 0, 0, 0)
+  lastDate.setUTCFullYear(year, month, 0)
+  const monday = mondayOf(formatCalendarDate(lastDate))
+  const wednesday = parseCalendarDate(addDays(monday, 2))
+  const lastMonday = wednesday.getUTCFullYear() === year && wednesday.getUTCMonth() + 1 === month ? monday : addDays(monday, -7)
+  const end = addDays(lastMonday, 4)
+  return {
+    start: start < '1000-01-01' ? '1000-01-01' : start,
+    end: end > '9999-12-31' ? '9999-12-31' : end,
+  }
+}
+
+export function workMonthRange(start: string, end: string): { startDate: string; endDate: string } {
+  const first = start <= end ? start : end
+  const last = start <= end ? end : start
+  const a = parseCalendarDate(first), b = parseCalendarDate(last)
+  return {
+    startDate: workMonthBounds(a.getUTCFullYear(), a.getUTCMonth() + 1).start,
+    endDate: workMonthBounds(b.getUTCFullYear(), b.getUTCMonth() + 1).end,
+  }
+}
+
+export function matchWorkMonthRange(startDate: string, endDate: string): { startMonth: string; endMonth: string } | null {
+  const startInfo = workWeekInfo(startDate)
+  const endInfo = workWeekInfo(endDate)
+  if (startInfo.year < 1000 || endInfo.year > 9999) return null
+  const expectedStart = workMonthBounds(startInfo.year, startInfo.month).start
+  const expectedEnd = workMonthBounds(endInfo.year, endInfo.month).end
+  if (startDate !== expectedStart || endDate !== expectedEnd) return null
+  return {
+    startMonth: `${String(startInfo.year).padStart(4, '0')}-${String(startInfo.month).padStart(2, '0')}`,
+    endMonth: `${String(endInfo.year).padStart(4, '0')}-${String(endInfo.month).padStart(2, '0')}`,
+  }
+}
+
+export function workWeekCount(startDate: string, endDate: string): number {
+  const start = parseCalendarDate(startDate).getTime()
+  const end = parseCalendarDate(endDate).getTime()
+  return Math.max(1, Math.round((end - start + 3 * DAY) / (7 * DAY)))
+}
+
 export function unitBounds(value: string, grain: CalendarPrecision): { start: string; end: string } {
   const date = parseCalendarDate(value)
   if (grain === 'year') {
@@ -76,7 +163,7 @@ export function addUnits(value: string, grain: CalendarPrecision, amount: number
   return formatCalendarDate(date)
 }
 
-export function windowCells(center: string, grain: CalendarPrecision, count = 96, range?: CalendarDisplayRange | null, workdaysOnly = false): CalendarCell[] {
+export function windowCells(center: string, grain: CalendarPrecision, count = 96, range?: CalendarDisplayRange | null, workdaysOnly = false, workWeeks = false): CalendarCell[] {
   const first = unitBounds(range?.startDate ?? '1000-01-01', grain).start
   const last = unitBounds(range?.endDate ?? '9999-12-31', grain).end
   const span = periodSpan({ startDate: first, endDate: last }, grain)
@@ -108,7 +195,7 @@ export function windowCells(center: string, grain: CalendarPrecision, count = 96
       secondary,
       current: today >= bounds.start && today <= bounds.end,
       weekend,
-      boundary: grain === 'year' || (grain === 'month' ? date.getUTCMonth() === 0 : date.getUTCDate() === 1),
+      boundary: grain === 'year' || (grain === 'month' ? date.getUTCMonth() === 0 : workWeeks ? date.getUTCDay() === 1 : date.getUTCDate() === 1),
       weight: workdaysOnly && weekend ? WEEKEND_WEIGHT : 1,
     })
   }

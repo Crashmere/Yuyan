@@ -15,8 +15,9 @@ import { animateCalendar } from './motion'
 import { toast } from '../ui/toast'
 import { searchTerms } from '../shared/searchMatch'
 import {
-  addDays, addUnits, adjustPeriod, assignPeriodLanes, axisLength, canonicalRange, dateAtPosition, dayPosition, minPeriodWidth,
+  addDays, addUnits, adjustPeriod, assignPeriodLanes, axisLength, canonicalRange, dateAtPosition, dayPosition, matchWorkMonthRange, minPeriodWidth,
   parseCalendarDate, periodDays, periodDaysLabel, periodDurationLabel, periodGeometry, periodRangeLabel, periodSpan, todayDate, unitBounds, windowCells,
+  workMonthRange, workWeekInfo, type DateRangeMode,
 } from './dates'
 import type { CalendarData, CalendarDisplayRange, CalendarEntry, CalendarPrecision } from '../schema/calendar'
 import { calendarCellWidths } from '../schema/calendar'
@@ -38,13 +39,14 @@ const inspector = ref<HTMLElement | null>(null)
 const expanded = ref(false)
 const collapsed = ref(!!props.model.collapsed)
 const workdaysOnly = ref(!!props.model.workdaysOnly)
+const workWeeks = ref(!!props.model.workWeeks)
 const displayRange = ref<CalendarDisplayRange | null>(props.model.displayRange ? { ...props.model.displayRange } : null)
 const timelineRange = computed(() => props.readonly ? displayRange.value : null)
 const rangeInspector = ref<HTMLElement | null>(null)
 const rangeButton = ref<HTMLButtonElement | null>(null)
 const rangeSide = ref('bottom')
 const rangePosition = ref({ left: '0px', top: '0px', visibility: 'hidden' as 'hidden' | 'visible', '--range-join-left': '0px', '--range-join-width': '0px', '--range-corner-radius': '12px' })
-const rangeDraft = ref<(CalendarDisplayRange & { precision: CalendarPrecision }) | null>(null)
+const rangeDraft = ref<(CalendarDisplayRange & { precision: DateRangeMode }) | null>(null)
 const rangeBaseline = ref('')
 const displayRangeError = ref('')
 const rangeDirty = computed(() => !!rangeDraft.value && JSON.stringify(rangeDraft.value) !== rangeBaseline.value)
@@ -103,7 +105,7 @@ async function toggleExpanded(event?: MouseEvent) {
 }
 const calendarTitle = ref(props.model.title)
 function calendarData(): CalendarData {
-  return { version: 1, title: calendarTitle.value, grain: grain.value, center: center.value, collapsed: collapsed.value, workdaysOnly: workdaysOnly.value, cellWidth: savedCellWidth.value, width: savedWidth.value, displayRange: displayRange.value ? { ...displayRange.value } : null,
+  return { version: 1, title: calendarTitle.value, grain: grain.value, center: center.value, collapsed: collapsed.value, workdaysOnly: workdaysOnly.value, workWeeks: workWeeks.value, cellWidth: savedCellWidth.value, width: savedWidth.value, displayRange: displayRange.value ? { ...displayRange.value } : null,
     periods: periods.value.map(period => ({ ...period })) }
 }
 function publish() {
@@ -121,11 +123,38 @@ function toggleWorkdaysOnly() {
   publish()
   void centerTimeline(anchor).then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 180))
 }
+function toggleWorkWeeks() {
+  if (props.readonly || dragging.value) return
+  const anchor = viewportDate()
+  workWeeks.value = !workWeeks.value
+  publish()
+  void centerTimeline(anchor).then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 180))
+}
 async function editDisplayRange() {
   if (props.readonly || dragging.value || !await flush()) return
   draft.value = null
-  const range = displayRange.value ?? (viewportWidth.value ? canonicalRange(visibleStart.value, visibleEnd.value, grain.value) : canonicalRange(center.value, center.value, grain.value))
-  rangeDraft.value = { ...range, precision: displayRange.value ? 'day' : grain.value }
+  if (displayRange.value) {
+    const { startDate, endDate } = displayRange.value
+    let precision: DateRangeMode = 'day'
+    if (matchWorkMonthRange(startDate, endDate)) precision = 'workMonth'
+    else {
+      const month = canonicalRange(startDate, endDate, 'month')
+      const year = canonicalRange(startDate, endDate, 'year')
+      if (month.startDate === startDate && month.endDate === endDate) precision = 'month'
+      else if (year.startDate === startDate && year.endDate === endDate) precision = 'year'
+    }
+    rangeDraft.value = { startDate, endDate, precision }
+  } else {
+    const anchor = viewportWidth.value ? viewportDate() : center.value
+    if (workWeeks.value) {
+      const info = workWeekInfo(anchor)
+      const month = `${String(info.year).padStart(4, '0')}-${String(info.month).padStart(2, '0')}-01`
+      rangeDraft.value = { ...workMonthRange(month, month), precision: 'workMonth' }
+    } else {
+      const range = viewportWidth.value ? canonicalRange(visibleStart.value, visibleEnd.value, grain.value) : canonicalRange(center.value, center.value, grain.value)
+      rangeDraft.value = { ...range, precision: grain.value }
+    }
+  }
   rangeBaseline.value = JSON.stringify(rangeDraft.value)
   displayRangeError.value = ''
   await nextTick()
@@ -214,6 +243,7 @@ async function importCalendar() {
       center.value = data.center || todayDate()
       collapsed.value = !!data.collapsed
       workdaysOnly.value = !!data.workdaysOnly
+      workWeeks.value = !!data.workWeeks
       displayRange.value = data.displayRange ? { ...data.displayRange } : null
       periods.value = data.periods.map(p => ({ ...p }))
       draft.value = null
@@ -235,6 +265,7 @@ function syncModel() {
   center.value = props.model.center || todayDate()
   collapsed.value = !!props.model.collapsed
   workdaysOnly.value = !!props.model.workdaysOnly
+  workWeeks.value = !!props.model.workWeeks
   displayRange.value = props.model.displayRange ? { ...props.model.displayRange } : null
   periods.value = props.model.periods.map(p => ({ ...p }))
 }
@@ -242,6 +273,7 @@ watch(() => props.model, () => {
   const previous = JSON.stringify(periods.value)
   const previousRange = JSON.stringify(displayRange.value)
   const workdaysAnchor = workdaysOnly.value !== !!props.model.workdaysOnly ? viewportDate() : null
+  const workWeeksAnchor = workWeeks.value !== !!props.model.workWeeks ? viewportDate() : null
   syncModel()
   // Undo or external document updates replace the event draft as well.
   if (previous !== JSON.stringify(props.model.periods)) draft.value = null
@@ -252,7 +284,7 @@ watch(() => props.model, () => {
       if (timelineRange.value) void startDisplayRange()
       else void centerTimeline()
     }
-  } else if (workdaysAnchor && grain.value === 'day') void centerTimeline(workdaysAnchor)
+  } else if ((workdaysAnchor || workWeeksAnchor) && grain.value === 'day') void centerTimeline(workdaysAnchor ?? workWeeksAnchor!)
 })
 
 const grains: { value: CalendarPrecision; label: string }[] = [
@@ -307,7 +339,7 @@ const canZoomOut = computed(() => zoomWidth.value > calendarCellWidths[grain.val
 const canZoomIn = computed(() => zoomWidth.value < calendarCellWidths[grain.value].max - .5)
 const axisStart = computed(() => unitBounds(timelineRange.value?.startDate ?? '1000-01-01', grain.value).start)
 const axisEnd = computed(() => unitBounds(timelineRange.value?.endDate ?? '9999-12-31', grain.value).end)
-const cells = computed(() => windowCells(axisCenter.value, grain.value, 192, timelineRange.value, workdaysOnly.value))
+const cells = computed(() => windowCells(axisCenter.value, grain.value, 192, timelineRange.value, workdaysOnly.value, workWeeks.value))
 const axisUnits = computed(() => axisLength(cells.value))
 const cellWidth = computed(() => axisWidth.value / axisUnits.value || unitWidth.value)
 const rulerCells = computed(() => {
@@ -324,6 +356,52 @@ const rulerCells = computed(() => {
   return result
 })
 const axisColumns = computed(() => rulerCells.value.map(cell => `${cell.weight}fr`).join(' '))
+interface WeekSpan {
+  key: string
+  monday: string
+  centerDate: string
+  year: number
+  month: number
+  week: number
+  weight: number
+  weekend: boolean
+  current: boolean
+  monthStart: boolean
+  rangeLabel: string
+}
+const showWorkWeeks = computed(() => workWeeks.value && grain.value === 'day')
+const headerHeight = computed(() => showWorkWeeks.value ? 82 : 58)
+const weekSpans = computed<WeekSpan[]>(() => {
+  if (!showWorkWeeks.value) return []
+  const spans: WeekSpan[] = []
+  for (const cell of rulerCells.value) {
+    const info = workWeekInfo(cell.start)
+    const key = cell.weekend ? `w:${info.monday}` : `d:${info.monday}`
+    const previous = spans.at(-1)
+    if (previous && previous.key === key) {
+      previous.weight += cell.weight
+      previous.current ||= cell.current
+    } else {
+      const mon = parseCalendarDate(info.monday)
+      const fri = parseCalendarDate(info.friday)
+      spans.push({
+        key,
+        monday: info.monday,
+        centerDate: info.wednesday,
+        year: info.year,
+        month: info.month,
+        week: info.week,
+        weight: cell.weight,
+        weekend: cell.weekend,
+        current: cell.current,
+        monthStart: !cell.weekend && info.week === 1,
+        rangeLabel: `${mon.getUTCMonth() + 1}/${mon.getUTCDate()}–${fri.getUTCMonth() + 1}/${fri.getUTCDate()}`,
+      })
+    }
+  }
+  return spans
+})
+const weekColumns = computed(() => weekSpans.value.map(span => `${span.weight}fr`).join(' '))
 const visibleStart = computed(() => dateAtPosition(scrollLeft.value / cellWidth.value, cells.value))
 const visibleEnd = computed(() => dateAtPosition((scrollLeft.value + viewportWidth.value - 1) / cellWidth.value, cells.value))
 const windowLabel = computed(() => periodRangeLabel({ startDate: visibleStart.value, endDate: visibleEnd.value, precision: grain.value }))
@@ -422,8 +500,8 @@ const visiblePeriods = computed(() => renderedPeriods.value.flatMap((period) => 
 const laneCount = computed(() => Math.max(0, ...visiblePeriods.value.map(p => p.lane + 1)))
 // Cap height so a crowded calendar scrolls vertically instead of pushing the page down.
 const maxLanes = computed(() => expanded.value ? 24 : 7)
-const timelineHeight = computed(() => Math.max(164, 58 + Math.min(laneCount.value, maxLanes.value) * 48 + 14))
-const timelineInnerHeight = computed(() => Math.max(164, 58 + laneCount.value * 48 + 14))
+const timelineHeight = computed(() => Math.max(164, headerHeight.value + Math.min(laneCount.value, maxLanes.value) * 48 + 14))
+const timelineInnerHeight = computed(() => Math.max(164, headerHeight.value + laneCount.value * 48 + 14))
 const scrollsVertically = computed(() => timelineInnerHeight.value > timelineHeight.value)
 // Highlight the open draft's bar whether it is being dragged or edited in the side panel.
 const selectedID = computed(() => draft.value?.id ?? null)
@@ -595,8 +673,8 @@ async function removeDraft() {
   toast('事件已删除', 'success')
 }
 
-function changeDraftDates(value: { startDate: string; endDate: string; precision: CalendarPrecision }) {
-  if (draft.value) Object.assign(draft.value, value)
+function changeDraftDates(value: { startDate: string; endDate: string; precision: DateRangeMode }) {
+  if (draft.value && value.precision !== 'workMonth') Object.assign(draft.value, value)
 }
 
 function syncViewport() {
@@ -798,7 +876,7 @@ function pointerUnit(clientX: number): number {
 
 function beginCreate(event: PointerEvent) {
   if (props.readonly || event.button !== 0 || event.pointerType === 'touch' || !timeline.value) return
-  if ((event.target as HTMLElement).closest('button')) return
+  if ((event.target as HTMLElement).closest('button, .yy-calendar-header')) return
   if (draftDirty.value) {
     toast('请先保存或取消当前修改', 'info')
     return
@@ -816,7 +894,7 @@ function moveCreate(event: PointerEvent) {
   if (!createGesture) {
     // No drag in progress: hint that empty space is clickable by ghosting the hovered cell.
     hoverCell.value = props.readonly || draft.value || event.pointerType === 'touch'
-      || (event.target as HTMLElement).closest('.yy-calendar-period, button.yy-calendar-cell') ? null : cellIndex(event.clientX)
+      || (event.target as HTMLElement).closest('.yy-calendar-period, .yy-calendar-header') ? null : cellIndex(event.clientX)
     return
   }
   if (event.pointerId !== createGesture.pointerId) return
@@ -1191,6 +1269,7 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
         </div>
         <button v-if="!readonly" ref="rangeButton" type="button" class="yy-btn small yy-calendar-range-toggle" :class="{ active: displayRange, open: rangeDraft }" :data-side="rangeSide" :aria-expanded="!!rangeDraft" aria-label="设置日历显示范围" @click="editDisplayRange">显示范围</button>
         <button v-if="!readonly" type="button" class="yy-btn small yy-calendar-workdays" :class="{ active: workdaysOnly }" :aria-pressed="workdaysOnly" data-tip="天数仅统计周一至周五，日视图折叠周末" @click="toggleWorkdaysOnly"><Check v-if="workdaysOnly" :size="14" />仅统计工作日</button>
+        <button v-if="!readonly" type="button" class="yy-btn small yy-calendar-workweeks" :class="{ active: workWeeks }" :aria-pressed="workWeeks" data-tip="日视图按周一至周五划分工作周（按周三归属月份）" @click="toggleWorkWeeks"><Check v-if="workWeeks" :size="14" />按工作周</button>
         <template v-if="!collapsed">
           <div class="yy-calendar-zoom" aria-label="格宽缩放">
             <IconButton label="缩小格宽" :disabled="!canZoomOut" @click="zoomBy(1 / 1.25)"><ZoomOut :size="16" /></IconButton>
@@ -1225,18 +1304,29 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
               ref="timeline"
               class="yy-calendar-timeline"
               :class="{ compact: unitWidth < 40 }"
-              :style="{ minWidth: `${timelineMinWidth}px`, height: `${timelineInnerHeight}px`, '--calendar-columns': axisColumns }"
+              :style="{ minWidth: `${timelineMinWidth}px`, height: `${timelineInnerHeight}px`, '--calendar-columns': axisColumns, '--calendar-week-columns': weekColumns, '--calendar-header-height': `${headerHeight}px` }"
               @pointerdown="beginCreate"
               @pointermove="moveCreate"
               @pointerup="endCreate"
               @pointercancel="endCreate"
               @pointerleave="leaveCreate"
             >
-              <div class="yy-calendar-ruler">
-                <button v-for="cell in rulerCells" :key="cell.start" type="button" class="yy-calendar-cell" :class="{ current: cell.current, weekend: cell.weekend, boundary: cell.boundary, folded: workdaysOnly && cell.weekend }" :data-date="cell.start" :data-end="cell.end" :data-tip="cellTip(cell)" :aria-label="cellTip(cell)" @click="locate(cell.start)">
-                  <span v-if="workdaysOnly && cell.weekend" class="yy-calendar-weekend-mark" aria-hidden="true"></span>
-                  <template v-else><strong>{{ cell.primary }}</strong><span>{{ cell.secondary }}</span></template>
-                </button>
+              <div class="yy-calendar-header">
+                <div v-if="showWorkWeeks" class="yy-calendar-weeks">
+                  <template v-for="span in weekSpans" :key="span.key">
+                    <span v-if="span.weekend" class="yy-calendar-week-gap" :class="{ folded: workdaysOnly }" aria-hidden="true">{{ workdaysOnly ? '' : '周末' }}</span>
+                    <button v-else type="button" class="yy-calendar-week" :class="{ current: span.current, 'month-start': span.monthStart, narrow: span.weight < 2.5 }" :data-tip="`${span.year}年${span.month}月 第${span.week}周（${span.rangeLabel}）· 点击定位到本周`" @click="locate(span.centerDate)">
+                      <span class="yy-calendar-week-badge">{{ span.month === 1 && span.week === 1 ? `${span.year}年1月` : `${span.month}月` }} W{{ span.week }}</span>
+                      <small>{{ span.rangeLabel }}</small>
+                    </button>
+                  </template>
+                </div>
+                <div class="yy-calendar-ruler">
+                  <button v-for="cell in rulerCells" :key="cell.start" type="button" class="yy-calendar-cell" :class="{ current: cell.current, weekend: cell.weekend, boundary: cell.boundary, folded: workdaysOnly && cell.weekend }" :data-date="cell.start" :data-end="cell.end" :data-tip="cellTip(cell)" :aria-label="cellTip(cell)" @click="locate(cell.start)">
+                    <span v-if="workdaysOnly && cell.weekend" class="yy-calendar-weekend-mark" aria-hidden="true"></span>
+                    <template v-else><strong>{{ cell.primary }}</strong><span>{{ cell.secondary }}</span></template>
+                  </button>
+                </div>
               </div>
               <div class="yy-calendar-grid" aria-hidden="true">
                 <span v-for="cell in rulerCells" :key="cell.start" :class="{ current: cell.current, weekend: cell.weekend, boundary: cell.boundary, folded: workdaysOnly && cell.weekend }"></span>
@@ -1251,7 +1341,7 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
                 class="yy-calendar-period"
                 :data-period-id="entry.period.id"
                 :class="[`color-${entry.period.color}`, { selected: selectedID === entry.period.id, tiny: entry.geometry.width * axisWidth / 100 < 32, outside: entry.label.outside, 'clip-start': entry.geometry.clippedStart, 'clip-end': entry.geometry.clippedEnd }]"
-                :style="{ left: `${entry.geometry.left}%`, width: `${entry.geometry.width}%`, top: `${72 + entry.lane * 48}px` }"
+                :style="{ left: `${entry.geometry.left}%`, width: `${entry.geometry.width}%`, top: `${headerHeight + 14 + entry.lane * 48}px` }"
                 :data-tip="`${entry.period.title} · ${periodRangeLabel(entry.period)}${entry.period.note ? ` · ${entry.period.note}` : ''}`"
                 @click="$event.detail === 0 && selectPeriod(entry.period)"
                 @pointerdown="beginBar($event, entry.period, 'move')"
@@ -1306,8 +1396,8 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
       <aside ref="rangeInspector" class="yy-calendar-inspector yy-calendar-range-popover" :style="rangePosition" :data-side="rangeSide" role="dialog" aria-modal="true" aria-label="日历显示范围" tabindex="-1" @keydown="onKey" @pointerdown.stop>
         <div class="yy-calendar-inspector-head"><strong>显示时间范围</strong><IconButton label="关闭显示范围" @click="closeDisplayRange"><X :size="17" /></IconButton></div>
         <div class="yy-calendar-inspector-body">
-          <DateRangeField :start="rangeDraft.startDate" :end="rangeDraft.endDate" :precision="rangeDraft.precision" precision-label="显示范围精度" @change="rangeDraft = $event" @invalid="displayRangeError = $event" @key="onKey" />
-          <p class="yy-calendar-range-hint">时间轴只展示所选范围，按展示维度包含完整的起止年、月或日。范围外事件仍保留在事件列表中。</p>
+          <DateRangeField :start="rangeDraft.startDate" :end="rangeDraft.endDate" :precision="rangeDraft.precision" :workdays-only="workdaysOnly" allow-work-month precision-label="显示范围精度" @change="rangeDraft = $event" @invalid="displayRangeError = $event" @key="onKey" />
+          <p class="yy-calendar-range-hint">时间轴只展示所选范围，按展示维度包含完整的起止年、月或日；“工作月”按每周三所在月份自动对齐周一至周五。范围外事件仍保留在事件列表中。</p>
         </div>
         <div class="yy-calendar-inspector-actions">
           <button type="button" class="yy-btn" @click="applyDisplayRange(true)">不限范围</button>
@@ -1390,7 +1480,7 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
 .yy-calendar-zoom { display: inline-flex; flex: none; align-items: center; gap: 2px; }
 .yy-calendar-window { grid-column: 2; grid-row: 1; justify-self: center; color: var(--yy-text-2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .yy-calendar-list-toggle.active { background: var(--yy-primary-soft); color: var(--yy-primary); }
-.yy-calendar-workdays.active { background: var(--yy-primary-soft); color: var(--yy-primary); border-color: transparent; }
+.yy-calendar-workdays.active, .yy-calendar-workweeks.active { background: var(--yy-primary-soft); color: var(--yy-primary); border-color: transparent; }
 .yy-calendar-new { color: var(--yy-primary); }
 .yy-calendar-frame { position: relative; overflow: hidden; border-radius: 0 0 12px 12px; }
 .yy-calendar-edge { position: absolute; z-index: 8; top: 50%; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 1px solid var(--yy-border); border-radius: 50%; background: var(--yy-bg); color: var(--yy-text-2); box-shadow: 0 2px 10px #0000001f; cursor: pointer; transform: translateY(-50%); }
@@ -1405,8 +1495,20 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
 .yy-calendar-scroll.scrolls-y { overflow: auto; overscroll-behavior: contain; }
 .yy-calendar-scroll::-webkit-scrollbar { display: none; }
 .yy-calendar-timeline { position: relative; isolation: isolate; overflow: clip; touch-action: pan-x pan-y; user-select: none; cursor: crosshair; }
+.yy-calendar-header { position: sticky; top: 0; z-index: 4; background: var(--yy-bg-muted); }
+.yy-calendar-weeks { display: grid; grid-template-columns: var(--calendar-week-columns); height: 24px; border-bottom: 1px solid color-mix(in srgb, var(--yy-border) 75%, transparent); background: var(--yy-bg); }
+.yy-calendar-week { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; padding: 0 6px; border: 0; border-left: 1px solid var(--yy-border-strong); background: transparent; color: var(--yy-text-2); font: inherit; font-size: 11px; cursor: pointer; }
+.yy-calendar-week:first-child { border-left: 0; }
+.yy-calendar-week:hover { background: var(--yy-bg-hover); }
+.yy-calendar-week.current { background: color-mix(in srgb, var(--yy-primary-soft) 55%, transparent); color: var(--yy-primary); }
+.yy-calendar-week-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.yy-calendar-week.month-start .yy-calendar-week-badge { padding: 1px 6px; border-radius: 5px; background: var(--yy-primary-soft); color: var(--yy-primary); font-weight: 650; }
+.yy-calendar-week small { flex: none; color: var(--yy-text-3); font-size: 10px; font-variant-numeric: tabular-nums; }
+.yy-calendar-week.narrow small { display: none; }
+.yy-calendar-week-gap { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; border-left: 1px solid color-mix(in srgb, var(--yy-border) 72%, transparent); background: color-mix(in srgb, var(--yy-bg-muted) 62%, transparent); color: var(--yy-text-4); font-size: 10px; white-space: nowrap; }
+.yy-calendar-week-gap.folded { border-inline: 1px dashed color-mix(in srgb, var(--yy-primary) 18%, var(--yy-border)); background: linear-gradient(90deg, var(--yy-bg-muted), var(--yy-bg-active), var(--yy-bg-muted)); }
 .yy-calendar-ruler, .yy-calendar-grid { display: grid; grid-template-columns: var(--calendar-columns); }
-.yy-calendar-ruler { position: sticky; top: 0; z-index: 4; height: 58px; border-bottom: 1px solid var(--yy-border); background: var(--yy-bg-muted); }
+.yy-calendar-ruler { height: 58px; border-bottom: 1px solid var(--yy-border); background: var(--yy-bg-muted); }
 .yy-calendar-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; padding: 0; border: 0; border-left: 1px solid var(--yy-border); background: transparent; color: var(--yy-text-3); font: inherit; font-size: 10px; line-height: 1.25; cursor: pointer; }
 .yy-calendar-cell:hover { background: var(--yy-bg-hover); }
 .yy-calendar-cell:first-child { border-left: 0; }
@@ -1424,7 +1526,7 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
 .yy-calendar-weekend-mark::before { left: 1px; }
 .yy-calendar-weekend-mark::after { right: 1px; }
 @keyframes yy-calendar-weekend-in { from { opacity: 0; scale: 1.6 1; } to { opacity: 1; scale: 1; } }
-.yy-calendar-grid { position: absolute; z-index: -1; inset: 58px 0 0; pointer-events: none; }
+.yy-calendar-grid { position: absolute; z-index: -1; inset: var(--calendar-header-height, 58px) 0 0; pointer-events: none; }
 .yy-calendar-grid span { border-left: 1px solid color-mix(in srgb, var(--yy-border) 72%, transparent); }
 .yy-calendar-grid span.current { background: color-mix(in srgb, var(--yy-primary-soft) 45%, transparent); }
 .yy-calendar-grid span.weekend { background: color-mix(in srgb, var(--yy-bg-muted) 62%, transparent); }
@@ -1446,9 +1548,9 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
 .yy-calendar-period.outside .yy-calendar-period-text { position: absolute; top: 50%; left: calc(100% + 8px); width: max-content; max-width: none; translate: 0 -50%; color: var(--yy-text); pointer-events: auto; }
 .yy-calendar-period.outside .yy-calendar-period-text strong { max-width: 240px; }
 .yy-calendar-period.outside .yy-calendar-period-text small { color: var(--yy-text-3); opacity: 1; }
-.yy-calendar-today-line { position: absolute; z-index: 1; top: 58px; bottom: 0; width: 1px; background: color-mix(in srgb, var(--yy-primary) 45%, transparent); pointer-events: none; }
+.yy-calendar-today-line { position: absolute; z-index: 1; top: var(--calendar-header-height, 58px); bottom: 0; width: 1px; background: color-mix(in srgb, var(--yy-primary) 45%, transparent); pointer-events: none; }
 .yy-calendar-today-line span { position: absolute; left: 0; bottom: 5px; padding: 1px 6px; border-radius: 8px; background: var(--yy-primary-soft); color: var(--yy-primary); font-size: 10px; white-space: nowrap; transform: translateX(-50%); }
-.yy-calendar-hover { position: absolute; z-index: 1; top: 58px; bottom: 0; display: grid; place-items: center; border-radius: 7px; background: color-mix(in srgb, var(--yy-primary) 7%, transparent); color: color-mix(in srgb, var(--yy-primary) 70%, transparent); pointer-events: none; }
+.yy-calendar-hover { position: absolute; z-index: 1; top: var(--calendar-header-height, 58px); bottom: 0; display: grid; place-items: center; border-radius: 7px; background: color-mix(in srgb, var(--yy-primary) 7%, transparent); color: color-mix(in srgb, var(--yy-primary) 70%, transparent); pointer-events: none; }
 .readonly .yy-calendar-hover { display: none; }
 .yy-calendar-drag-feedback { position: absolute; z-index: 7; bottom: 6px; padding: 5px 12px; border: 1px solid var(--yy-border); border-radius: 20px; background: var(--yy-bg); box-shadow: 0 3px 12px #0002; color: var(--yy-text); font-size: 12px; white-space: nowrap; pointer-events: none; transform: translateX(-50%); }
 .yy-calendar-drag-feedback.creating { border-color: var(--yy-primary); background: var(--yy-primary); color: #fff; }
@@ -1486,7 +1588,7 @@ defineExpose({ flush, isDirty: () => draftDirty.value || !!dateInputError.value 
 .yy-calendar-resize.start { left: 2px; }
 .yy-calendar-resize.end { right: 2px; }
 .yy-calendar-period:hover .yy-calendar-resize::after, .yy-calendar-period.selected .yy-calendar-resize::after { content: ''; position: absolute; left: 3px; top: 5px; bottom: 5px; width: 2px; border-radius: 1px; background: var(--period); opacity: .55; }
-.yy-calendar-selection { position: absolute; z-index: 6; top: 58px; bottom: 0; border: 1px dashed var(--yy-primary); background: color-mix(in srgb, var(--yy-primary) 8%, transparent); pointer-events: none; transition: left .09s cubic-bezier(.22, .8, .25, 1), width .09s cubic-bezier(.22, .8, .25, 1); }
+.yy-calendar-selection { position: absolute; z-index: 6; top: var(--calendar-header-height, 58px); bottom: 0; border: 1px dashed var(--yy-primary); background: color-mix(in srgb, var(--yy-primary) 8%, transparent); pointer-events: none; transition: left .09s cubic-bezier(.22, .8, .25, 1), width .09s cubic-bezier(.22, .8, .25, 1); }
 .yy-calendar-selection.motion-paused { transition: none; }
 .yy-calendar-inspector-layer { position: fixed; z-index: 84; inset: 0; display: grid; place-items: center; padding: 16px; }
 /* On wide screens the editor docks to the right so the timeline stays visible and draggable. */

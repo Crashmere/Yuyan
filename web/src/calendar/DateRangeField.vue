@@ -2,13 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowRight, CalendarDays } from 'lucide-vue-next'
 import { deferred } from '../shared/deferred'
-import { canonicalRange, parseCalendarDate, periodDurationLabel, todayDate, unitBounds } from './dates'
+import { canonicalRange, parseCalendarDate, periodDurationLabel, todayDate, unitBounds, workMonthBounds, workMonthRange, workWeekCount, workWeekInfo, type DateRangeMode } from './dates'
 import type { CalendarPrecision } from '../schema/calendar'
 
 const picker = deferred(() => import('./DateRangePicker.vue'))
-const props = defineProps<{ start: string; end: string; precision: CalendarPrecision; workdaysOnly?: boolean; precisionLabel?: string }>()
+const props = defineProps<{ start: string; end: string; precision: DateRangeMode; workdaysOnly?: boolean; precisionLabel?: string; allowWorkMonth?: boolean }>()
 const emit = defineEmits<{
-  change: [value: { startDate: string; endDate: string; precision: CalendarPrecision }]
+  change: [value: { startDate: string; endDate: string; precision: DateRangeMode }]
   invalid: [message: string]
   key: [event: KeyboardEvent]
 }>()
@@ -24,11 +24,20 @@ const selectingEnd = ref(false)
 let anchor = ''
 let disposed = false
 let typing = false
-const precisions: { value: CalendarPrecision; label: string }[] = [
-  { value: 'day', label: '按日' }, { value: 'month', label: '按月' }, { value: 'year', label: '按年' },
-]
+const precisions = computed(() => {
+  const items: { value: DateRangeMode; label: string }[] = [
+    { value: 'day', label: '按日' }, { value: 'month', label: '按月' },
+  ]
+  if (props.allowWorkMonth) items.push({ value: 'workMonth', label: '工作月' })
+  items.push({ value: 'year', label: '按年' })
+  return items
+})
+function workMonthOf(value: string) {
+  const info = workWeekInfo(value)
+  return `${String(info.year).padStart(4, '0')}-${String(info.month).padStart(2, '0')}`
+}
 function format(value: string, precision = props.precision) {
-  return precision === 'year' ? value.slice(0, 4) : precision === 'month' ? value.slice(0, 7) : value
+  return precision === 'year' ? value.slice(0, 4) : precision === 'month' ? value.slice(0, 7) : precision === 'workMonth' ? workMonthOf(value) : value
 }
 watch(() => [props.start, props.end, props.precision], () => {
   if (typing) { typing = false; return }
@@ -37,12 +46,16 @@ watch(() => [props.start, props.end, props.precision], () => {
 }, { immediate: true })
 function parse(value: string, endpoint: 'start' | 'end') {
   const text = value.trim().replace(/[/.]/g, '-')
-  const pattern = props.precision === 'year' ? /^\d{4}$/ : props.precision === 'month' ? /^\d{4}-\d{1,2}$/ : /^\d{4}-\d{1,2}-\d{1,2}$/
+  const pattern = props.precision === 'year' ? /^\d{4}$/ : props.precision === 'month' || props.precision === 'workMonth' ? /^\d{4}-\d{1,2}$/ : /^\d{4}-\d{1,2}-\d{1,2}$/
   if (!pattern.test(text)) throw new Error('请输入有效日期')
   const parts = text.split('-').map(part => part.padStart(2, '0'))
   const date = [...parts, ...Array(3 - parts.length).fill('01')].join('-')
   try { parseCalendarDate(date) } catch { throw new Error('请输入有效日期') }
   if (date < '1000-01-01' || date > '9999-12-31') throw new Error('日期年份需在 1000–9999 之间')
+  if (props.precision === 'workMonth') {
+    const bounds = workMonthBounds(Number(parts[0]), Number(parts[1]))
+    return endpoint === 'start' ? bounds.start : bounds.end
+  }
   const bounds = unitBounds(date, props.precision)
   return endpoint === 'start' ? bounds.start : bounds.end
 }
@@ -56,7 +69,16 @@ const parsed = computed(() => {
 watch(() => parsed.value.error, message => emit('invalid', message), { immediate: true })
 const duration = computed(() => {
   if (parsed.value.error) return ''
+  if (props.precision === 'workMonth') {
+    const weeks = `${workWeekCount(props.start, props.end)} 周`
+    return props.workdaysOnly ? `${weeks}（${periodDurationLabel({ startDate: props.start, endDate: props.end, precision: 'day' }, true)}）` : weeks
+  }
   return periodDurationLabel({ startDate: props.start, endDate: props.end, precision: props.precision }, props.workdaysOnly)
+})
+const summaryText = computed(() => {
+  if (parsed.value.error) return parsed.value.error
+  if (props.precision === 'workMonth') return `共 ${duration.value}，${props.start} 至 ${props.end}`
+  return `共 ${duration.value}，${props.precision === 'day' && props.workdaysOnly ? '周末不计入' : `包含起止${props.precision === 'day' ? '当天' : props.precision === 'month' ? '月份' : '年份'}`}`
 })
 function inputDate() {
   selectingEnd.value = false
@@ -91,29 +113,52 @@ function close(restoreFocus = true) {
   selectingEnd.value = false
   if (restoreFocus) void nextTick(() => { if (!disposed) field.value?.querySelector<HTMLButtonElement>('.yy-date-toggle')?.focus({ preventScroll: true }) })
 }
-function setPrecision(precision: CalendarPrecision) {
+function rangeFor(start: string, end: string, mode: DateRangeMode) {
+  return mode === 'workMonth' ? workMonthRange(start, end) : canonicalRange(start, end, mode)
+}
+function setPrecision(precision: DateRangeMode) {
   if (precision === props.precision) return
-  const range = canonicalRange(props.start, props.end, precision)
-  updateRange(range.startDate, range.endDate, precision)
+  if (precision === 'workMonth') {
+    const start = props.precision === 'day' ? `${workMonthOf(props.start)}-01` : props.start
+    const end = props.precision === 'day' ? `${workMonthOf(props.end)}-01` : props.end
+    const range = workMonthRange(start, end)
+    updateRange(range.startDate, range.endDate, precision)
+  } else if (props.precision === 'workMonth') {
+    if (precision === 'day') updateRange(props.start, props.end, precision)
+    else {
+      const range = canonicalRange(`${workMonthOf(props.start)}-01`, `${workMonthOf(props.end)}-01`, precision)
+      updateRange(range.startDate, range.endDate, precision)
+    }
+  } else {
+    const range = canonicalRange(props.start, props.end, precision)
+    updateRange(range.startDate, range.endDate, precision)
+  }
   void nextTick(() => show('start'))
 }
 function select(date: string) {
-  const bounds = unitBounds(date, props.precision)
+  const bounds = rangeFor(date, date, props.precision)
   if (side.value === 'start') {
-    anchor = bounds.start
-    updateRange(bounds.start, props.end < bounds.start ? bounds.end : props.end)
+    anchor = props.precision === 'workMonth' ? date : bounds.startDate
+    updateRange(bounds.startDate, props.end < bounds.startDate ? bounds.endDate : props.end)
     side.value = 'end'
     selectingEnd.value = true
   } else {
-    const start = selectingEnd.value ? anchor : props.start
-    const range = canonicalRange(start < date ? start : date, start < date ? date : start, props.precision)
+    const fallbackStart = props.precision === 'workMonth' ? `${workMonthOf(props.start)}-01` : props.start
+    const start = selectingEnd.value ? anchor : fallbackStart
+    const range = rangeFor(start, date, props.precision)
     updateRange(range.startDate, range.endDate)
     close()
   }
 }
 function useToday() {
-  const range = unitBounds(todayDate(), props.precision)
-  updateRange(range.start, range.end)
+  if (props.precision === 'workMonth') {
+    const info = workWeekInfo(todayDate())
+    const bounds = workMonthBounds(info.year, info.month)
+    updateRange(bounds.start, bounds.end)
+  } else {
+    const range = unitBounds(todayDate(), props.precision)
+    updateRange(range.start, range.end)
+  }
   close()
 }
 function onKey(event: KeyboardEvent) {
@@ -148,14 +193,14 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('pointerdo
 
 <template>
   <div ref="field" class="yy-date-field" @keydown="onKey">
-    <div class="yy-date-label"><span>日期范围</span><div class="yy-date-precision" :aria-label="precisionLabel ?? '事件时间粒度'" :style="{ '--precision-index': precisions.findIndex(item => item.value === precision) }"><button v-for="item in precisions" :key="item.value" type="button" :aria-pressed="precision === item.value" @click="setPrecision(item.value)">{{ item.label }}</button></div></div>
+    <div class="yy-date-label"><span>{{ precisionLabel ?? '日期范围' }}</span><div class="yy-date-precision" :class="{ wide: allowWorkMonth }" :aria-label="precisionLabel ?? '事件时间粒度'" :style="{ '--precision-index': precisions.findIndex(item => item.value === precision) }"><button v-for="item in precisions" :key="item.value" type="button" :aria-pressed="precision === item.value" @click="setPrecision(item.value)">{{ item.label }}</button></div></div>
     <div ref="reference" class="yy-date-range" :class="{ invalid: parsed.error }">
-      <label :class="{ active: open && side === 'start' }"><span>开始</span><input v-model="startText" aria-label="开始日期" inputmode="numeric" spellcheck="false" :placeholder="precision === 'day' ? 'YYYY-MM-DD' : precision === 'month' ? 'YYYY-MM' : 'YYYY'" @click="show('start')" @input="inputDate" @blur="normalizeInput" /></label>
+      <label :class="{ active: open && side === 'start' }"><span>开始</span><input v-model="startText" aria-label="开始日期" inputmode="numeric" spellcheck="false" :placeholder="precision === 'day' ? 'YYYY-MM-DD' : precision === 'month' || precision === 'workMonth' ? 'YYYY-MM' : 'YYYY'" @click="show('start')" @input="inputDate" @blur="normalizeInput" /></label>
       <ArrowRight :size="15" />
-      <label :class="{ active: open && side === 'end' }"><span>结束</span><input v-model="endText" aria-label="结束日期" inputmode="numeric" spellcheck="false" :placeholder="precision === 'day' ? 'YYYY-MM-DD' : precision === 'month' ? 'YYYY-MM' : 'YYYY'" @click="show('end')" @input="inputDate" @blur="normalizeInput" /></label>
+      <label :class="{ active: open && side === 'end' }"><span>结束</span><input v-model="endText" aria-label="结束日期" inputmode="numeric" spellcheck="false" :placeholder="precision === 'day' ? 'YYYY-MM-DD' : precision === 'month' || precision === 'workMonth' ? 'YYYY-MM' : 'YYYY'" @click="show('end')" @input="inputDate" @blur="normalizeInput" /></label>
       <button type="button" class="yy-date-toggle" aria-label="选择日期范围" :aria-expanded="open" @click="open ? close() : show('start')"><CalendarDays :size="18" /></button>
     </div>
-    <div class="yy-date-summary"><span>{{ parsed.error || `共 ${duration}，${precision === 'day' && workdaysOnly ? '周末不计入' : `包含起止${precision === 'day' ? '当天' : precision === 'month' ? '月份' : '年份'}`}` }}</span><button type="button" @click="useToday">{{ precision === 'day' ? '今天' : precision === 'month' ? '本月' : '今年' }}</button></div>
+    <div class="yy-date-summary"><span>{{ summaryText }}</span><button type="button" @click="useToday">{{ precision === 'day' ? '今天' : precision === 'month' ? '本月' : precision === 'workMonth' ? '本工作月' : '今年' }}</button></div>
     <div v-if="loadError" class="yy-date-load-error">日期面板未能加载<button type="button" @click="show(side)">重试</button></div>
     <Teleport to="body">
       <Transition name="yy-date-popover">
@@ -171,6 +216,8 @@ onBeforeUnmount(() => { disposed = true; document.removeEventListener('pointerdo
 .yy-date-precision { position: relative; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--yy-bg-muted); }
 .yy-date-precision::before { content: ''; position: absolute; left: 2px; top: 2px; bottom: 2px; width: 40px; border-radius: 5px; background: var(--yy-bg); box-shadow: 0 1px 3px #0000000a; transform: translateX(calc(var(--precision-index) * 42px)); transition: transform .18s cubic-bezier(.22, .8, .25, 1); }
 .yy-date-precision button { position: relative; width: 40px; border: 0; border-radius: 5px; padding: 3px 0; background: transparent; color: var(--yy-text-3); font: inherit; font-size: 11px; cursor: pointer; }
+.yy-date-precision.wide::before { width: 44px; transform: translateX(calc(var(--precision-index) * 46px)); }
+.yy-date-precision.wide button { width: 44px; }
 .yy-date-precision button[aria-pressed="true"] { color: var(--yy-primary); font-weight: 600; }
 .yy-date-range { display: flex; align-items: center; gap: 8px; border: 1px solid var(--yy-border); border-radius: 9px; padding: 4px; }
 .yy-date-range.invalid { border-color: var(--yy-danger); }
