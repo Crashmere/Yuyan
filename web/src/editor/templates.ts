@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { closeHistory } from '@tiptap/pm/history'
 import { chooseTemplate, saveTemplate, type ContentTemplate } from '../shared/templates'
+import { todayDate, workWeekInfo } from '../calendar/dates'
 import { imageSizes } from './images'
 import { toast } from '../ui/toast'
 import { api } from '../shared/api'
@@ -59,10 +60,15 @@ export async function openTemplates(e: Editor) {
   catch (error) { toast(error instanceof Error ? error.message : String(error), 'error') }
 }
 
-export async function insertSavedTemplate(e: Editor, id: string) {
+export async function insertSavedTemplate(e: Editor, id: string, isWorkMonth = false) {
   const before = e.state.doc, bookmark = e.state.selection.getBookmark()
   try {
-    const item = await api<ContentTemplate>(`templates/${id}`)
+    let path = `templates/${id}`
+    if (isWorkMonth) {
+      const info = workWeekInfo(todayDate())
+      path += `?workMonth=${String(info.year).padStart(4, '0')}-${String(info.month).padStart(2, '0')}`
+    }
+    const item = await api<ContentTemplate>(path)
     if (e.isDestroyed) return
     if (!e.state.doc.eq(before)) throw new Error('文档内容已变化，请重新选择插入位置')
     e.view.dispatch(e.state.tr.setSelection(bookmark.resolve(e.state.doc)))

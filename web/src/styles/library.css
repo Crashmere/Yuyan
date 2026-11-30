@@ -39,11 +39,32 @@
 .yy-template-dialog { top: 50%; transform: translate(-50%, -50%); animation: yy-fade 0.15s ease-out; width: 880px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; }
 .yy-template-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .yy-template-heading .yy-dialog-title { margin: 0; }
-.yy-template-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); min-height: 0; height: min(420px, 53dvh); }
+.yy-template-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); min-height: 0; height: min(440px, 56dvh); }
 .yy-template-list { overflow: auto; padding-right: 12px; border-right: 1px solid var(--yy-border); }
 .yy-template-row { padding-right: 3px; }
+.yy-template-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.yy-template-badge { flex: none; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--yy-primary) 12%, transparent); color: var(--yy-primary); font-size: 10px; font-style: normal; font-weight: 500; line-height: 1.5; }
 .yy-template-menu { z-index: 100; }
 .yy-template-preview { overflow: auto; padding: 0 0 12px 20px; min-width: 0; }
+.yy-template-workmonth { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--yy-border); border-radius: 8px; background: var(--yy-bg-muted); }
+.yy-template-workmonth-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.yy-template-workmonth-label { font-size: 12px; font-weight: 500; color: var(--yy-text-2); }
+.yy-template-workmonth-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.yy-template-month-select { height: 28px; padding: 0 8px; border: 1px solid var(--yy-border); border-radius: 6px; background: var(--yy-bg); color: var(--yy-text); font: inherit; font-size: 12px; cursor: pointer; }
+.yy-template-workmonth-summary { margin: 7px 0 0; color: var(--yy-text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.yy-template-workmonth-title { display: flex; align-items: center; gap: 8px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--yy-border); }
+.yy-template-workmonth-title label { flex: none; font-size: 12px; color: var(--yy-text-2); }
+.yy-template-workmonth-title .yy-input { min-width: 0; height: 32px; font-size: 13px; }
+.yy-save-template-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
+.yy-save-template-option { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--yy-border); border-radius: 8px; background: var(--yy-bg-muted); cursor: pointer; }
+.yy-save-template-option.compact { margin-top: 10px; padding: 9px 10px; background: var(--yy-bg); }
+.yy-save-template-option input { margin-top: 3px; flex: none; accent-color: var(--yy-primary); }
+.yy-save-template-option span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.yy-save-template-option strong { font-size: 13px; font-weight: 500; color: var(--yy-text); }
+.yy-save-template-option small { font-size: 11px; color: var(--yy-text-3); line-height: 1.45; }
+.yy-save-template-extra { margin-top: 12px; padding: 12px; border: 1px solid var(--yy-border); border-radius: 8px; }
+.yy-save-template-hint { margin: 6px 0 0; font-size: 11px; color: var(--yy-text-3); }
+.yy-save-template-error { margin: 10px 0 0; font-size: 12px; color: var(--yy-danger, #d93025); }
 .yy-template-preview h3 { margin: 4px 0 16px; font-size: 18px; overflow-wrap: anywhere; }
 .yy-template-preview .yy-content { font-size: 13px; }
 .yy-template-preview .yy-content table { max-width: 100%; }
@@ -51,8 +72,9 @@
 .yy-template-preview .yy-content { pointer-events: none; }
 @media (max-width: 600px) {
   .yy-template-dialog { padding: 16px; }
-  .yy-template-body { grid-template-columns: 1fr; grid-template-rows: minmax(100px, 1fr) minmax(100px, 1.1fr); height: min(460px, 56dvh); }
+  .yy-template-body { grid-template-columns: 1fr; grid-template-rows: minmax(100px, 0.85fr) minmax(120px, 1.35fr); height: min(500px, 60dvh); }
   .yy-template-list { border-right: 0; border-bottom: 1px solid var(--yy-border); padding: 0 0 8px; }
   .yy-template-preview { padding: 12px 0; }
+  .yy-template-workmonth-title { flex-direction: column; align-items: stretch; gap: 5px; }
   .yy-backlinks-body small { display: block; margin-left: 0; }
 }

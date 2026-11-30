@@ -14,15 +14,38 @@ import (
 
 // Templates are independent snapshots. The existing database snapshot and all-assets backup
 // cover their content and images, including after the source document has been purged.
+type TemplateWorkMonth struct {
+	Enabled      bool   `json:"enabled"`
+	TitlePattern string `json:"titlePattern,omitempty"`
+}
+
 type Template struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Kind          string   `json:"kind"`
-	Revision      int64    `json:"revision"`
-	SchemaVersion int      `json:"schemaVersion"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
-	Content       doc.Node `json:"content"`
+	ID            string             `json:"id"`
+	Name          string             `json:"name"`
+	Kind          string             `json:"kind"`
+	Revision      int64              `json:"revision"`
+	SchemaVersion int                `json:"schemaVersion"`
+	CreatedAt     string             `json:"createdAt"`
+	UpdatedAt     string             `json:"updatedAt"`
+	WorkMonth     *TemplateWorkMonth `json:"workMonth,omitempty"`
+	Content       doc.Node           `json:"content"`
+}
+
+func normalizeTemplateWorkMonth(wm *TemplateWorkMonth, kind string) (*TemplateWorkMonth, error) {
+	if wm == nil || !wm.Enabled {
+		return nil, nil
+	}
+	if kind != "document" {
+		return nil, ErrInvalid
+	}
+	pattern := strings.TrimSpace(wm.TitlePattern)
+	if len([]rune(pattern)) > 100 {
+		return nil, ErrInvalid
+	}
+	if pattern == "" {
+		pattern = "{YYYY}年{M}月"
+	}
+	return &TemplateWorkMonth{Enabled: true, TitlePattern: pattern}, nil
 }
 
 func (s *Store) Templates(ctx context.Context) ([]Template, error) {
@@ -60,10 +83,14 @@ func (s *Store) Template(ctx context.Context, id string) (Template, error) {
 	return t, err
 }
 
-func (s *Store) CreateTemplate(ctx context.Context, name, kind string, content doc.Node) (Template, error) {
+func (s *Store) CreateTemplate(ctx context.Context, name, kind string, content doc.Node, workMonth *TemplateWorkMonth) (Template, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len([]rune(name)) > 100 || (kind != "document" && kind != "snippet") {
 		return Template{}, ErrInvalid
+	}
+	wm, err := normalizeTemplateWorkMonth(workMonth, kind)
+	if err != nil {
+		return Template{}, err
 	}
 	data, err := content.Marshal()
 	if err != nil {
@@ -76,7 +103,8 @@ func (s *Store) CreateTemplate(ctx context.Context, name, kind string, content d
 	if _, err := rand.Read(id[:]); err != nil {
 		return Template{}, err
 	}
-	t := Template{ID: hex.EncodeToString(id[:]), Name: name, Kind: kind, Revision: 1, SchemaVersion: doc.SchemaVersion, CreatedAt: s.stamp(), UpdatedAt: s.stamp(), Content: content}
+	stamp := s.stamp()
+	t := Template{ID: hex.EncodeToString(id[:]), Name: name, Kind: kind, Revision: 1, SchemaVersion: doc.SchemaVersion, CreatedAt: stamp, UpdatedAt: stamp, WorkMonth: wm, Content: content}
 	data, err = json.Marshal(t)
 	if err != nil {
 		return t, err
@@ -96,7 +124,7 @@ func (s *Store) CreateTemplate(ctx context.Context, name, kind string, content d
 }
 
 // Compare the stored revision in the same statement as the write, including deletion.
-func (s *Store) ChangeTemplate(ctx context.Context, id, name string, revision int64, remove bool) (Template, error) {
+func (s *Store) ChangeTemplate(ctx context.Context, id, name string, workMonth *TemplateWorkMonth, setWorkMonth, cleanWorkMonth bool, revision int64, remove bool) (Template, error) {
 	t, err := s.Template(ctx, id)
 	if err != nil {
 		return t, err
@@ -108,11 +136,27 @@ func (s *Store) ChangeTemplate(ctx context.Context, id, name string, revision in
 	if remove {
 		result, err = s.DB.ExecContext(ctx, `DELETE FROM meta WHERE key = ? AND json_extract(value, '$.revision') = ?`, "template:"+id, revision)
 	} else {
-		name = strings.TrimSpace(name)
-		if name == "" || len([]rune(name)) > 100 {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" && !setWorkMonth {
 			return t, ErrInvalid
 		}
-		t.Name, t.Revision, t.UpdatedAt = name, revision+1, s.stamp()
+		if trimmed != "" {
+			if len([]rune(trimmed)) > 100 {
+				return t, ErrInvalid
+			}
+			t.Name = trimmed
+		}
+		if setWorkMonth {
+			wm, wmErr := normalizeTemplateWorkMonth(workMonth, t.Kind)
+			if wmErr != nil {
+				return t, wmErr
+			}
+			t.WorkMonth = wm
+			if wm != nil && cleanWorkMonth {
+				t.Content = doc.CleanWorkMonthTemplate(t.Content)
+			}
+		}
+		t.Revision, t.UpdatedAt = revision+1, s.stamp()
 		data, marshalErr := json.Marshal(t)
 		if marshalErr != nil {
 			return t, marshalErr

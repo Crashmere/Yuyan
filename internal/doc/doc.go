@@ -175,6 +175,10 @@ func (n Node) AttrInt(key string, def int) int {
 	switch v := n.Attrs[key].(type) {
 	case float64:
 		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
 	case string:
 		if i, err := strconv.Atoi(v); err == nil {
 			return i

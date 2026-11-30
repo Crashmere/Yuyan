@@ -83,8 +83,8 @@ export const SlashCommand = Extension.create<{ ui: EditorUi | null }>({
           const matched = templates.map(item => ({ item, rank: query.trim() ? score(item.name, units(item.pinyin), query) : 1 }))
             .filter(row => row.rank > 0).sort((a, b) => b.rank - a.rank).slice(0, 20)
           const entries: SlashEntry[] = matched.map(({ item }) => ({ id: `template:${item.id}`, label: item.name,
-            description: item.kind === 'document' ? '文档模板' : '内容片段', icon: PanelsTopLeft, group: '模板与片段',
-            pinyin: item.pinyin, keywords: '', run: e => { void insertSavedTemplate(e, item.id) } }))
+            description: item.workMonth?.enabled ? '工作月模板' : item.kind === 'document' ? '文档模板' : '内容片段', icon: PanelsTopLeft, group: '模板与片段',
+            pinyin: item.pinyin, keywords: '', run: e => { void insertSavedTemplate(e, item.id, !!item.workMonth?.enabled) } }))
           return [...filter(query), ...entries]
         },
         command: ({ editor, range, props }: { editor: Editor; range: Range; props: SlashEntry }) => {

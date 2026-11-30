@@ -39,7 +39,8 @@ export function newFromTemplate(bookId: number, parentId: number | null) {
   return attempt(async () => {
     const template = await chooseTemplate('create')
     if (!template) return
-    const doc = await store.createDoc(bookId, parentId, 'doc', template.name, template.content)
+    const title = template.generatedTitle?.trim() || template.name
+    const doc = await store.createDoc(bookId, parentId, 'doc', title, template.content)
     await router.push(`/docs/${doc.id}/edit`)
   }, '从模板新建失败')
 }
