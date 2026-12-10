@@ -15,7 +15,7 @@ import { animateCalendar } from './motion'
 import { toast } from '../ui/toast'
 import { searchTerms } from '../shared/searchMatch'
 import {
-  addDays, addUnits, adjustPeriod, assignPeriodLanes, axisLength, canonicalRange, dateAtPosition, dayPosition, matchWorkMonthRange, minPeriodWidth,
+  addDays, addUnits, adjustPeriod, assignPeriodLanes, axisLength, canonicalRange, computeInitialViewport, dateAtPosition, dayPosition, matchWorkMonthRange, minPeriodWidth,
   parseCalendarDate, periodDays, periodDaysLabel, periodDurationLabel, periodGeometry, periodRangeLabel, periodSpan, todayDate, unitBounds, windowCells,
   workMonthRange, workWeekInfo, type DateRangeMode,
 } from './dates'
@@ -145,13 +145,13 @@ async function editDisplayRange() {
     }
     rangeDraft.value = { startDate, endDate, precision }
   } else {
-    const anchor = viewportWidth.value ? viewportDate() : center.value
+    const anchor = viewportWidth.value ? viewportDate() : (center.value || today.value)
     if (workWeeks.value) {
       const info = workWeekInfo(anchor)
       const month = `${String(info.year).padStart(4, '0')}-${String(info.month).padStart(2, '0')}-01`
       rangeDraft.value = { ...workMonthRange(month, month), precision: 'workMonth' }
     } else {
-      const range = viewportWidth.value ? canonicalRange(visibleStart.value, visibleEnd.value, grain.value) : canonicalRange(center.value, center.value, grain.value)
+      const range = viewportWidth.value ? canonicalRange(visibleStart.value, visibleEnd.value, grain.value) : canonicalRange(anchor, anchor, grain.value)
       rangeDraft.value = { ...range, precision: grain.value }
     }
   }
@@ -174,18 +174,6 @@ function applyDisplayRange(unlimited = false): boolean {
   publish()
   closeDisplayRange()
   return true
-}
-async function startDisplayRange() {
-  if (!timelineRange.value) return
-  initialPositionPending = true
-  await nextTick()
-  if (disposed || !timelineRange.value) return
-  axisCenter.value = timelineRange.value.startDate
-  await nextTick()
-  if (disposed || !timelineScroll.value?.clientWidth) return
-  timelineScroll.value.scrollLeft = 0
-  syncViewport()
-  initialPositionPending = false
 }
 function dayCountLabel(period: Pick<CalendarEntry, 'startDate' | 'endDate'>) {
   return periodDaysLabel(period, workdaysOnly.value)
@@ -240,7 +228,7 @@ async function importCalendar() {
       savedCellWidth.value = data.cellWidth ?? null
       savedWidth.value = data.width ?? null
       zoomWidth.value = savedCellWidth.value ?? calendarCellWidths[data.grain].default
-      center.value = data.center || todayDate()
+      center.value = data.center
       collapsed.value = !!data.collapsed
       workdaysOnly.value = !!data.workdaysOnly
       workWeeks.value = !!data.workWeeks
@@ -248,7 +236,7 @@ async function importCalendar() {
       periods.value = data.periods.map(p => ({ ...p }))
       draft.value = null
       emit('change', data)
-      await centerTimeline()
+      await initializeTimeline()
       if (!disposed) toast(`已导入 ${data.periods.length} 个事件，可撤销恢复原日历`, 'success')
       return
     }
@@ -262,7 +250,7 @@ function syncModel() {
   savedCellWidth.value = width
   savedWidth.value = props.model.width ?? null
   if (displayChanged) zoomWidth.value = width ?? calendarCellWidths[grain.value].default
-  center.value = props.model.center || todayDate()
+  center.value = props.model.center
   collapsed.value = !!props.model.collapsed
   workdaysOnly.value = !!props.model.workdaysOnly
   workWeeks.value = !!props.model.workWeeks
@@ -272,19 +260,19 @@ function syncModel() {
 watch(() => props.model, () => {
   const previous = JSON.stringify(periods.value)
   const previousRange = JSON.stringify(displayRange.value)
-  const workdaysAnchor = workdaysOnly.value !== !!props.model.workdaysOnly ? viewportDate() : null
-  const workWeeksAnchor = workWeeks.value !== !!props.model.workWeeks ? viewportDate() : null
+  const grainChanged = grain.value !== props.model.grain
+  const dayLayoutChanged = workdaysOnly.value !== !!props.model.workdaysOnly || workWeeks.value !== !!props.model.workWeeks
+  const anchor = grainChanged || dayLayoutChanged ? viewportDate() : null
   syncModel()
   // Undo or external document updates replace the event draft as well.
   if (previous !== JSON.stringify(props.model.periods)) draft.value = null
   if (previousRange !== JSON.stringify(displayRange.value)) {
     rangeDraft.value = null
     displayRangeError.value = ''
-    if (props.readonly) {
-      if (timelineRange.value) void startDisplayRange()
-      else void centerTimeline()
-    }
-  } else if ((workdaysAnchor || workWeeksAnchor) && grain.value === 'day') void centerTimeline(workdaysAnchor ?? workWeeksAnchor!)
+    if (props.readonly) void initializeTimeline()
+  } else if (grainChanged || (dayLayoutChanged && grain.value === 'day')) {
+    void centerTimeline(anchor!)
+  }
 })
 
 const grains: { value: CalendarPrecision; label: string }[] = [
@@ -304,8 +292,8 @@ const colors = [
 ]
 
 const grain = ref<CalendarPrecision>(props.model.grain)
-const center = ref(props.model.center || todayDate())
-const axisCenter = ref(center.value)
+const center = ref(props.model.center)
+const axisCenter = ref(props.model.center || todayDate())
 const periods = ref<CalendarEntry[]>(props.model.periods.map(p => ({ ...p })))
 const timelineScroll = ref<HTMLElement | null>(null)
 const timeline = ref<HTMLElement | null>(null)
@@ -464,28 +452,33 @@ function textWidth(text: string, font: string) {
   return width
 }
 const savedTitles = computed(() => new Map(periods.value.map(period => [period.id, period.title])))
+function measurePeriodLabel(period: CalendarEntry, unit: number, minimum: number) {
+  const span = periodSpan(period, grain.value, workdaysOnly.value)
+  const bar = Math.max(minimum, (span.end - span.start) * unit)
+  // Borders (4 px), horizontal padding (24 px), and a 2 px spare leave this much room
+  // for text inside the bar; keep in step with .yy-calendar-period-text's max-width.
+  const inner = bar - 30
+  const duration = textWidth(durationLabel(period), durationFont)
+  // Stay inside whenever the bar shows at least as much of the title as a capped outside label.
+  const fits = (width: number) => inner >= Math.min(width, outsideTitleMax)
+  const title = textWidth(period.title || '未命名事件', titleFont)
+  // Reserve room by the saved title so typing in the editor never reshuffles lanes.
+  const packed = textWidth(savedTitles.value.get(period.id) || '未命名事件', titleFont)
+  return {
+    outside: !fits(title),
+    duration: !fits(title) || inner >= title + 8 + duration,
+    start: span.start,
+    barEnd: span.end,
+    end: span.start + (fits(packed) ? bar : bar + 8 + Math.min(packed, outsideTitleMax) + 8 + duration + 12) / unit,
+  }
+}
 const periodLabels = computed(() => {
   const unit = cellWidth.value
   const minimum = Math.max(9, minPeriodWidth / 100 * timelineMinWidth.value)
   const labels = new Map<number, { outside: boolean; duration: boolean; start: number; end: number }>()
   for (const period of renderedPeriods.value) {
-    const span = periodSpan(period, grain.value, workdaysOnly.value)
-    const bar = Math.max(minimum, (span.end - span.start) * unit)
-    // Borders (4 px), horizontal padding (24 px), and a 2 px spare leave this much room
-    // for text inside the bar; keep in step with .yy-calendar-period-text's max-width.
-    const inner = bar - 30
-    const duration = textWidth(durationLabel(period), durationFont)
-    // Stay inside whenever the bar shows at least as much of the title as a capped outside label.
-    const fits = (width: number) => inner >= Math.min(width, outsideTitleMax)
-    const title = textWidth(period.title || '未命名事件', titleFont)
-    // Reserve room by the saved title so typing in the editor never reshuffles lanes.
-    const packed = textWidth(savedTitles.value.get(period.id) || '未命名事件', titleFont)
-    labels.set(period.id, {
-      outside: !fits(title),
-      duration: !fits(title) || inner >= title + 8 + duration,
-      start: span.start,
-      end: span.start + (fits(packed) ? bar : bar + 8 + Math.min(packed, outsideTitleMax) + 8 + duration + 12) / unit,
-    })
+    const measured = measurePeriodLabel(period, unit, minimum)
+    labels.set(period.id, { outside: measured.outside, duration: measured.duration, start: measured.start, end: measured.end })
   }
   return labels
 })
@@ -633,9 +626,8 @@ async function selectPeriod(period: CalendarEntry) {
 // Locating an event only moves the viewport; it must not rewrite the configured grain.
 async function locateEvent(period: CalendarEntry) {
   const days = periodDays(period)
-  center.value = addDays(period.startDate, Math.floor((days - 1) / 2))
-  publish()
-  await centerTimeline()
+  const target = addDays(period.startDate, Math.floor((days - 1) / 2))
+  await centerTimeline(target)
 }
 
 // Jump the viewport to an off-screen event without changing grain or writing the document.
@@ -787,7 +779,7 @@ function zoomTimeline(event: WheelEvent) {
 
 function viewportDate(sync = true) {
   if (sync) syncViewport()
-  return axisWidth.value && viewportWidth.value ? dateAtPosition((scrollLeft.value + viewportWidth.value / 2) / cellWidth.value, cells.value) : center.value
+  return axisWidth.value && viewportWidth.value ? dateAtPosition((scrollLeft.value + viewportWidth.value / 2) / cellWidth.value, cells.value) : (center.value || today.value)
 }
 
 function dateOffset(date: string) {
@@ -800,12 +792,11 @@ function dateOffset(date: string) {
 // reading always opens at the saved grain and browsing never rewrites it.
 function setGrain(value: CalendarPrecision, date = viewportDate()) {
   if (dragging.value || props.readonly || value === grain.value) return
-  center.value = date
   grain.value = value
   savedCellWidth.value = null
   zoomWidth.value = calendarCellWidths[value].default
   publish()
-  void centerTimeline().then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 140))
+  void centerTimeline(date).then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 140))
 }
 
 function cellTip(cell: (typeof cells.value)[number]): string {
@@ -814,7 +805,7 @@ function cellTip(cell: (typeof cells.value)[number]): string {
   return workdaysOnly.value && cell.weekend ? `周末已折叠 · ${cell.start}${cell.end !== cell.start ? ` 至 ${cell.end}` : ''}` : `定位到 ${cell.start}`
 }
 
-async function centerTimeline(date = center.value) {
+async function centerTimeline(date = center.value || today.value) {
   initialPositionPending = false
   axisCenter.value = date
   await nextTick()
@@ -828,29 +819,46 @@ async function centerTimeline(date = center.value) {
 }
 
 let initialPositionPending = true
+let initToken = 0
 async function initializeTimeline() {
-  if (timelineRange.value) { await startDisplayRange(); return }
-  const latest = periods.value.reduce<CalendarEntry | null>((last, period) =>
-    !last || period.endDate > last.endDate || (period.endDate === last.endDate && period.startDate > last.startDate) ? period : last, null)
-  const date = latest?.endDate ?? center.value
-  axisCenter.value = date
+  initialPositionPending = true
+  const token = ++initToken
   await nextTick()
+  if (disposed || token !== initToken) return
   const element = timelineScroll.value
-  if (disposed || !element?.clientWidth) return
+  if (!element?.clientWidth) return
   syncViewport()
-  // Use the rendered bar edge, including its minimum width at coarse grains.
-  const geometry = latest && periodGeometry(latest, cells.value)
-  element.scrollLeft = geometry
-    ? (geometry.left + geometry.width) / 100 * axisWidth.value - element.clientWidth
-    : dateOffset(date) - element.clientWidth / 2
+  const unit = unitWidth.value
+  const minimum = Math.max(9, minPeriodWidth / 100 * timelineMinWidth.value)
+  const items = periods.value.map(period => {
+    const measured = measurePeriodLabel(period, unit, minimum)
+    return { barStart: measured.start, barEnd: measured.barEnd, visualEnd: measured.end }
+  })
+  const result = computeInitialViewport({
+    items,
+    today: today.value,
+    fallbackCenter: center.value,
+    grain: grain.value,
+    workdaysOnly: workdaysOnly.value,
+    displayRange: displayRange.value,
+    viewportWidth: element.clientWidth,
+    unitWidth: unit,
+    readonly: !!props.readonly,
+  })
+  axisCenter.value = result.axisCenter
+  await nextTick()
+  if (disposed || token !== initToken || !timelineScroll.value?.clientWidth) return
+  syncViewport()
+  if (result.winStart == null || !cells.value.length) {
+    timelineScroll.value.scrollLeft = 0
+  } else {
+    const cellsStart = periodSpan({ startDate: cells.value[0].start, endDate: cells.value[0].start }, grain.value, workdaysOnly.value).start
+    const maxScroll = Math.max(0, timelineScroll.value.scrollWidth - timelineScroll.value.clientWidth)
+    timelineScroll.value.scrollLeft = Math.min(maxScroll, Math.max(0, (result.winStart - cellsStart) * cellWidth.value))
+  }
   syncViewport()
   initialPositionPending = false
 }
-
-watch(grain, () => {
-  void centerTimeline()
-})
-watch(center, () => void centerTimeline())
 
 interface CreateGesture {
   pointerId: number
@@ -1187,7 +1195,10 @@ onMounted(() => {
     if (element) element.scrollLeft = dateOffset(anchor) - viewportWidth.value / 2
     syncViewport()
   })
-  if (timelineScroll.value) resizeObserver.observe(timelineScroll.value)
+  // Wait for measureWidth()'s panelStyle update to flush before locking initial viewport position.
+  void nextTick(() => {
+    if (!disposed && timelineScroll.value) resizeObserver?.observe(timelineScroll.value)
+  })
 })
 onBeforeUnmount(() => {
   disposed = true
@@ -1208,9 +1219,7 @@ onBeforeUnmount(() => {
 function locate(value: string) {
   try { parseCalendarDate(value) } catch { return }
   if (value < '1000-01-01' || value > '9999-12-31') return
-  center.value = value
-  publish()
-  void centerTimeline().then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 140))
+  void centerTimeline(value).then(() => animateCalendar(timelineScroll.value, [{ opacity: .55 }, { opacity: 1 }], 140))
 }
 async function flush(): Promise<boolean> {
   renameCalendar()

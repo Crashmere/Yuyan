@@ -312,6 +312,227 @@ function dayEdge(value: string, grain: CalendarPrecision, after: boolean, workda
   return unit + (day - start) / span
 }
 
+// Exact inverse of dayEdge: maps a continuous grain-unit coordinate back to an ISO date.
+export function dateFromUnit(unit: number, grain: CalendarPrecision, workdaysOnly = false): string {
+  if (grain === 'year') {
+    const year = Math.min(9999, Math.max(1000, Math.floor(unit)))
+    return `${String(year).padStart(4, '0')}-01-01`
+  }
+  if (grain === 'month') {
+    const total = Math.min(9999 * 12 + 11, Math.max(1000 * 12, Math.floor(unit)))
+    const year = Math.floor(total / 12)
+    const month = total - year * 12 + 1
+    return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`
+  }
+  const minDay = parseCalendarDate('1000-01-01').getTime() / DAY
+  const maxDay = parseCalendarDate('9999-12-31').getTime() / DAY
+  let day: number
+  if (!workdaysOnly) {
+    day = Math.floor(unit)
+  } else {
+    const weekWeight = 5 + 2 * WEEKEND_WEIGHT
+    const weeks = Math.floor(unit / weekWeight)
+    const rem = unit - weeks * weekWeight
+    const weekday = rem < 5 ? Math.floor(rem) : Math.min(6, 5 + Math.floor((rem - 5) / WEEKEND_WEIGHT))
+    day = weeks * 7 - 3 + weekday
+  }
+  return formatCalendarDate(new Date(Math.min(maxDay, Math.max(minDay, day)) * DAY))
+}
+
+export interface InitialViewportItem {
+  barStart: number
+  barEnd: number
+  visualEnd: number
+}
+
+export interface InitialViewportInput {
+  items: InitialViewportItem[]
+  today: string
+  fallbackCenter: string
+  grain: CalendarPrecision
+  workdaysOnly: boolean
+  displayRange: CalendarDisplayRange | null
+  viewportWidth: number
+  unitWidth: number
+  readonly: boolean
+}
+
+export interface InitialViewportResult {
+  axisCenter: string
+  // Target left edge in absolute grain units; null when a short bounded reading range fits the viewport.
+  winStart: number | null
+}
+
+function clampNum(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+export function computeInitialViewport(input: InitialViewportInput): InitialViewportResult {
+  const { items, today, fallbackCenter, grain, workdaysOnly, displayRange, viewportWidth, unitWidth, readonly } = input
+  const viewUnits = viewportWidth / unitWidth
+  const edgePad = Math.min(clampNum(viewportWidth * 0.06, 24, 64), viewportWidth * 0.12) / unitWidth
+  const editRightPad = Math.min(clampNum(viewportWidth * 0.22, 72, 260), viewportWidth * 0.25) / unitWidth
+  const leftPad = edgePad
+  const rightPad = readonly ? edgePad : editRightPad
+  const nearGap = 0.4 * viewUnits
+
+  const todaySpan = periodSpan({ startDate: today, endDate: today }, grain, workdaysOnly)
+  const todayMid = (todaySpan.start + todaySpan.end) / 2
+
+  const rangeBounds = displayRange ? {
+    startDate: unitBounds(displayRange.startDate, grain).start,
+    endDate: unitBounds(displayRange.endDate, grain).end,
+  } : null
+  const rangeSpan = rangeBounds ? periodSpan(rangeBounds, grain, workdaysOnly) : null
+  const rangeUnits = rangeSpan ? rangeSpan.end - rangeSpan.start : 0
+
+  const axisStartDate = readonly && rangeBounds ? rangeBounds.startDate : '1000-01-01'
+  const axisEndDate = readonly && rangeBounds ? rangeBounds.endDate : '9999-12-31'
+  const globalStart = dayEdge('1000-01-01', grain, false, workdaysOnly)
+  const globalEnd = dayEdge('9999-12-31', grain, true, workdaysOnly)
+
+  const finalize = (winStart: number): InitialViewportResult => {
+    let start = winStart
+    if (readonly && rangeSpan) {
+      start = clampNum(start, rangeSpan.start, Math.max(rangeSpan.start, rangeSpan.end - viewUnits))
+    }
+    start = clampNum(start, globalStart, Math.max(globalStart, globalEnd - viewUnits))
+    let centerDate = dateFromUnit(start + viewUnits / 2, grain, workdaysOnly)
+    if (centerDate < axisStartDate) centerDate = axisStartDate
+    if (centerDate > axisEndDate) centerDate = axisEndDate
+    return { axisCenter: centerDate, winStart: start }
+  }
+
+  // 1. Short displayRange (fits inside one viewport): fill in reading, frame intact in editing.
+  if (rangeSpan && rangeUnits <= viewUnits + 1e-6) {
+    if (readonly) return { axisCenter: rangeBounds!.startDate, winStart: null }
+    const inRange = items.filter(it => it.barEnd > rangeSpan.start && it.barStart < rangeSpan.end)
+    const hasAfterRange = items.some(it => it.barStart >= rangeSpan.end)
+    const rangeRelevant = items.length === 0 || (inRange.length > 0 && !(todayMid > rangeSpan.end && hasAfterRange))
+    if (rangeRelevant) {
+      const frameEnd = inRange.reduce((end, it) => Math.max(end, it.visualEnd), rangeSpan.end)
+      if (frameEnd - rangeSpan.start <= viewUnits) {
+        return finalize((rangeSpan.start + frameEnd) / 2 - viewUnits / 2)
+      }
+      return finalize(rangeSpan.start - Math.min(leftPad, Math.max(0, (viewUnits - rangeUnits) / 2)))
+    }
+  }
+
+  const scopeItems: InitialViewportItem[] = readonly && rangeSpan
+    ? items.flatMap(it => {
+      if (it.barEnd <= rangeSpan.start || it.barStart >= rangeSpan.end) return []
+      const barStart = Math.max(it.barStart, rangeSpan.start)
+      const barEnd = Math.min(it.barEnd, rangeSpan.end)
+      const visualEnd = Math.min(Math.max(it.visualEnd, barEnd), rangeSpan.end)
+      return [{ barStart, barEnd, visualEnd }]
+    })
+    : items
+
+  // 2. Empty scope: center today (or range start when today is outside a long displayRange).
+  if (!scopeItems.length) {
+    if (rangeSpan) {
+      if (todayMid >= rangeSpan.start && todayMid <= rangeSpan.end) {
+        let start = todayMid - viewUnits / 2
+        if (!readonly) start = clampNum(start, rangeSpan.start - leftPad, Math.max(rangeSpan.start - leftPad, rangeSpan.end + rightPad - viewUnits))
+        return finalize(start)
+      }
+      return finalize(readonly ? rangeSpan.start : rangeSpan.start - leftPad)
+    }
+    const anchor = fallbackCenter || today
+    const span = periodSpan({ startDate: anchor, endDate: anchor }, grain, workdaysOnly)
+    return finalize((span.start + span.end) / 2 - viewUnits / 2)
+  }
+
+  let eStart = Infinity
+  let eEnd = -Infinity
+  let maxBarEnd = -Infinity
+  let rightmost: InitialViewportItem = scopeItems[0]!
+  for (const it of scopeItems) {
+    if (it.barStart < eStart) eStart = it.barStart
+    if (it.barEnd > maxBarEnd) maxBarEnd = it.barEnd
+    if (it.visualEnd > eEnd || (it.visualEnd === eEnd && it.barStart > rightmost.barStart)) {
+      eEnd = it.visualEnd
+      rightmost = it
+    }
+  }
+
+  const alignRight = (targetEnd: number, protect?: InitialViewportItem): number => {
+    let start = targetEnd + rightPad - viewUnits
+    if (protect && protect.barStart < start && (protect.barEnd - protect.barStart) < viewUnits - leftPad - edgePad) {
+      start = Math.min(start, protect.barStart - leftPad)
+    }
+    return start
+  }
+
+  // Softly keep editing viewports from spilling far left past a long displayRange when all events live inside it.
+  const softClampEditRange = (winStart: number): number => {
+    if (readonly || !rangeSpan || rangeUnits <= viewUnits) return winStart
+    if (eStart >= rangeSpan.start - 1e-6 && maxBarEnd <= rangeSpan.end + 1e-6 && winStart < rangeSpan.start - leftPad) {
+      return rangeSpan.start - leftPad
+    }
+    return winStart
+  }
+
+  // 3. All events fit within one viewport: frame them (including today when it also fits).
+  const todayAllowed = !readonly || !rangeSpan || (todayMid >= rangeSpan.start && todayMid <= rangeSpan.end)
+  if (eEnd - eStart <= viewUnits) {
+    const unionStart = Math.min(eStart, todaySpan.start)
+    const unionEnd = Math.max(eEnd, todaySpan.end)
+    const includeToday = todayAllowed && (unionEnd - unionStart <= viewUnits - leftPad - edgePad)
+    const boxStart = includeToday ? unionStart : eStart
+    const boxEnd = includeToday ? unionEnd : eEnd
+    const centered = (boxStart + boxEnd) / 2 - viewUnits / 2
+    const effectiveLeftPad = Math.min(leftPad, Math.max(0, (viewUnits - (boxEnd - boxStart)) / 2))
+    const start = readonly
+      ? centered
+      : Math.min(boxStart - effectiveLeftPad, Math.max(centered, boxEnd + editRightPad - viewUnits))
+    return finalize(softClampEditRange(start))
+  }
+
+  // 4. Events span more than one viewport: anchor relative to today.
+  let winStart: number
+  if (todayMid >= eStart && todayMid <= eEnd) {
+    const minStart = eStart - leftPad
+    const maxStart = Math.max(minStart, alignRight(eEnd, rightmost))
+    winStart = clampNum(todayMid - viewUnits / 2, minStart, maxStart)
+    const hasVisible = scopeItems.some(it => it.visualEnd > winStart && it.barStart < winStart + viewUnits)
+    if (!hasVisible) {
+      let nearest = scopeItems[0]!
+      let bestDist = Infinity
+      for (const it of scopeItems) {
+        const dist = it.barEnd < todayMid ? todayMid - it.barEnd : it.barStart > todayMid ? it.barStart - todayMid : 0
+        if (dist < bestDist) { bestDist = dist; nearest = it }
+      }
+      if (nearest.barEnd < todayMid) {
+        let pastEnd = -Infinity
+        let pastRightmost = nearest
+        for (const it of scopeItems) {
+          if (it.barEnd <= todayMid && (it.visualEnd > pastEnd || (it.visualEnd === pastEnd && it.barStart > pastRightmost.barStart))) {
+            pastEnd = it.visualEnd
+            pastRightmost = it
+          }
+        }
+        winStart = alignRight(pastEnd, pastRightmost)
+      } else {
+        winStart = nearest.barStart - leftPad
+      }
+    }
+  } else if (todayMid > eEnd) {
+    if (todayAllowed && todaySpan.end - maxBarEnd <= nearGap) {
+      winStart = Math.min(todaySpan.end + rightPad - viewUnits, maxBarEnd - Math.min(edgePad, 1))
+    } else {
+      winStart = alignRight(eEnd, rightmost)
+    }
+  } else {
+    if (todayAllowed && eStart - todaySpan.start <= nearGap) {
+      winStart = todaySpan.start - leftPad
+    } else {
+      winStart = eStart - leftPad
+    }
+  }
+  return finalize(softClampEditRange(winStart))
+}
+
 export function periodSpan(period: Pick<CalendarEntry, 'startDate' | 'endDate'>, grain: CalendarPrecision, workdaysOnly = false): { start: number; end: number } {
   return { start: dayEdge(period.startDate, grain, false, workdaysOnly), end: dayEdge(period.endDate, grain, true, workdaysOnly) }
 }
