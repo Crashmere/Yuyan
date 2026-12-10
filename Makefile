@@ -1,4 +1,4 @@
-.PHONY:  web build linux dev
+.PHONY: web build linux dev
 
 web:
 	npm --prefix web run build
@@ -13,15 +13,13 @@ dev: build
 	@test -f .local/data/yuyan.db || bin/yuyan init --data .local/data
 	bin/yuyan serve --data .local/data --with-prefix
 
-
-.PHONY: release deploy portal rollback releases
-release:
-	bash deploy/release.sh build
+DEPLOY := bash $(HOME)/agent-config/skills/server-operations/scripts/deploy.sh
+.PHONY: deploy rollback portal nginx
 deploy:
-	bash deploy/release.sh deploy
-portal:
-	bash deploy/release.sh portal
+	$(DEPLOY) deploy
 rollback:
-	bash deploy/release.sh rollback $(COMMIT)
-releases:
-	bash deploy/release.sh list
+	$(DEPLOY) rollback
+portal:
+	$(DEPLOY) portal
+nginx:
+	$(DEPLOY) nginx

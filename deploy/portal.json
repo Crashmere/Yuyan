@@ -7,7 +7,7 @@
   "repo": "https://github.com/Crashmere/Yuyan",
   "root": "/opt/yuyan",
   "port": 18084,
-  "user": "yuyan",
+  "user": "root",
   "units": [
     "yuyan.service"
   ],
@@ -56,15 +56,6 @@
       "purpose": "当前应用程序及固定维护/发布脚本。",
       "kind": "binaries",
       "browse": false,
-      "cleanup": false
-    },
-    {
-      "id": "docs",
-      "name": "维护文档",
-      "path": "/opt/yuyan/docs",
-      "purpose": "架构、API、运维与恢复说明。",
-      "kind": "documents",
-      "browse": true,
       "cleanup": false
     }
   ],
