@@ -76,6 +76,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state'
 import { closeHistory } from '@tiptap/pm/history'
 import { ChevronDown } from 'lucide-vue-next'
 import { copyText } from '../../shared/clipboard'
+import { chainNestedWheel } from '../../shared/scroll'
 import { codeIcons } from '../../shared/codeIcons'
 import { mermaidError, renderMermaid } from '../../shared/mermaid'
 import { setCollapsed } from '../codeBlocks'
@@ -173,6 +174,7 @@ async function titleKey(event: KeyboardEvent) {
 
 const codeHost = ref<HTMLElement | null>(null)
 const placeholder = ref<HTMLElement | null>(null)
+watch(placeholder, (el, _, onCleanup) => { if (el) onCleanup(chainNestedWheel(el)) })
 const actions = ref<HTMLElement | null>(null)
 const code = shallowRef<CodeEditor>()
 const wrapped = ref(false)

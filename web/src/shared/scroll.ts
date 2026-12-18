@@ -45,3 +45,60 @@ export function scrollToElement(target: Element, block: 'start' | 'center' = 'st
   headingCue = animation
   animation.onfinish = () => { if (headingCue === animation) headingCue = undefined }
 }
+
+function wheelDeltaY(event: WheelEvent, scroller: HTMLElement): number {
+  if (event.deltaMode === 1) {
+    const line = parseFloat(getComputedStyle(scroller).lineHeight)
+    return event.deltaY * (Number.isFinite(line) && line > 0 ? line : 24)
+  }
+  if (event.deltaMode === 2) return event.deltaY * Math.min(scroller.clientHeight, innerHeight)
+  return event.deltaY
+}
+
+function outerVerticalScroller(from: HTMLElement): HTMLElement | null {
+  for (let el = from.parentElement; el && el !== document.documentElement && el !== document.body; el = el.parentElement) {
+    const overflowY = getComputedStyle(el).overflowY
+    if ((overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+      return el
+    }
+  }
+  if (getComputedStyle(document.body).overflowY === 'hidden' || getComputedStyle(document.documentElement).overflowY === 'hidden') {
+    return null
+  }
+  const root = document.scrollingElement as HTMLElement | null
+  return root && root.scrollHeight > root.clientHeight + 1 ? root : null
+}
+
+// Browsers latch wheel and trackpad gestures to a nested scroller and drop excess delta at its
+// boundaries even with overscroll-behavior-y: auto. Handle cancelable vertical wheel input over a
+// scrollable code area so scrolling chains seamlessly to the outer document once an end is reached.
+export function chainNestedWheel(scroller: HTMLElement): () => void {
+  const onWheel = (event: WheelEvent) => {
+    if (event.defaultPrevented || !event.cancelable) return
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+    if (scroller.closest('.yy-code-dialog')) return
+    if (event.target instanceof Element && event.target.closest('.cm-tooltip, .yy-code-menu')) return
+    if (scroller.scrollHeight <= scroller.clientHeight + 1) return
+    const overflowY = getComputedStyle(scroller).overflowY
+    if (overflowY !== 'auto' && overflowY !== 'scroll' && overflowY !== 'overlay') return
+    const outer = outerVerticalScroller(scroller)
+    if (!outer) return
+    const dy = wheelDeltaY(event, scroller)
+    if (!dy) return
+    event.preventDefault()
+    const prev = scroller.scrollTop
+    scroller.scrollTop = prev + dy
+    const consumed = scroller.scrollTop - prev
+    const atBoundary = dy > 0
+      ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1.5
+      : scroller.scrollTop <= 1.5
+    const remaining = dy - consumed
+    if (atBoundary && (dy > 0 ? remaining > 0 : remaining < 0)) {
+      if (outer === document.scrollingElement) window.scrollBy({ top: remaining, behavior: 'instant' })
+      else outer.scrollBy({ top: remaining, behavior: 'instant' })
+    }
+  }
+  scroller.addEventListener('wheel', onWheel, { passive: false })
+  return () => scroller.removeEventListener('wheel', onWheel)
+}

@@ -6,6 +6,7 @@ import { codeIcon } from '../../shared/codeIcons'
 import { reserveImageSpace } from '../../shared/images'
 import { needsDisplay } from '../../shared/latex'
 import { mermaidError, renderMermaid } from '../../shared/mermaid'
+import { chainNestedWheel } from '../../shared/scroll'
 import { frameTable } from '../../shared/tableFrame'
 import { codeActions, type CodeAction } from '../../code/actions'
 import { codeKey, readCodePreferences, saveCodePreferences } from '../../code/preferences'
@@ -76,6 +77,7 @@ function enhanceCode(root: HTMLElement, scope: HTMLElement, first: number) {
     const lines = splitLines(code)
     const block = addTitleBar(pre, language, text, key, lines)
     addCopyButton(pre, text)
+    cleanup.push(chainNestedWheel(code))
     const title = block.querySelector('.code-title')?.firstChild?.textContent ?? ''
     let loading: Promise<Awaited<ReturnType<typeof import('../../code/reading')['readingCode']>> | undefined> | undefined
     let disposed = false

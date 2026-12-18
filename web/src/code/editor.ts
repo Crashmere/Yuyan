@@ -13,6 +13,7 @@ import { formatLanguage } from './formatLanguage'
 import { codeKeys } from './keymap'
 import { expandCodeSelection } from './expandSelection'
 import { altLetter } from '../shared/keyboard'
+import { chainNestedWheel } from '../shared/scroll'
 import './style.css'
 
 const externalMatches = StateEffect.define<{ from: number; to: number; current: boolean }[]>()
@@ -46,6 +47,7 @@ export class CodeEditor {
   private syncing = false
   private destroyed = false
   private stopDrag?: () => void
+  private stopWheel: () => void
   private observer: MutationObserver
   private languageName = ''
   private version = 0
@@ -133,6 +135,7 @@ export class CodeEditor {
         if (update.docChanged || update.transactions.some(tr => tr.effects.some(e => e.is(foldEffect) || e.is(unfoldEffect)))) this.save()
       }),
     ] })
+    this.stopWheel = chainNestedWheel(this.view.scrollDOM)
     Object.assign(host, { codeEditor: this })
     host.classList.add('yy-code-editor-host')
     // CodeMirror's native titles are routed through the application's shared tooltip.
@@ -213,7 +216,7 @@ export class CodeEditor {
     } catch (error) { if (!this.destroyed) this.status(error instanceof Error ? error.message : '格式化失败，请重试') }
     finally { this.formatting = false }
   }
-  destroy() { this.destroyed = true; clearTimeout(this.feedbackTimer); this.stopDrag?.(); this.observer.disconnect(); this.view.destroy(); delete (this.host as CodeHost).codeEditor }
+  destroy() { this.destroyed = true; clearTimeout(this.feedbackTimer); this.stopDrag?.(); this.stopWheel(); this.observer.disconnect(); this.view.destroy(); delete (this.host as CodeHost).codeEditor }
 }
 
 // Code blocks in the editor mount CodeMirror as they come near the window (CodeBlockView.vue);
