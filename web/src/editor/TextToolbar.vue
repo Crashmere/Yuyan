@@ -9,6 +9,8 @@ import { clearFormatting, currentStyle, markButtons, textStyles } from './comman
 import { useEditorContext } from './context'
 import { withKey } from './keys'
 import { hasTextTools, textMarkActive } from './textSelection'
+import { BlockSelection } from './blockSelection'
+import { isEscCodeSelection } from './escapeSelection'
 import { ImageSelection } from './imageSelection'
 import RemoveSelectionButton from './RemoveSelectionButton.vue'
 import SaveSnippetButton from './SaveSnippetButton.vue'
@@ -44,7 +46,7 @@ function shouldShow({ editor: e, element, view }: { editor: Editor; element: HTM
   const image = selection instanceof NodeSelection && ['image', 'imageBoard'].includes(selection.node.type.name)
   // A caret in a table and a cell selection show only the table toolbar; pure image
   // selections show only the image toolbar. This one follows selected text/content.
-  const show = !props.hidden && !formatPainterState(e.state) && focused && e.isEditable && !selection.empty && !(selection instanceof CellSelection) && !(selection instanceof ImageSelection) && !image
+  const show = !props.hidden && !formatPainterState(e.state) && focused && e.isEditable && !selection.empty && !(selection instanceof BlockSelection) && !(selection instanceof CellSelection) && !(selection instanceof ImageSelection) && !image && !isEscCodeSelection(e)
   if (!show) stylesOpen.value = false
   return show
 }

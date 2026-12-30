@@ -13,6 +13,7 @@ import { imageTypes } from './extensions'
 import { fileName } from './images'
 import { uploadFile } from './uploads'
 import { selectionContent } from './selectionContent'
+import { BlockSelection } from './blockSelection'
 import { ImageSelection } from './imageSelection'
 import FloatingToolbar from './FloatingToolbar.vue'
 import RemoveSelectionButton from './RemoveSelectionButton.vue'
@@ -67,7 +68,7 @@ function shouldShow({ editor: e, element, view }: { editor: Editor; element: HTM
   const sel = e.state.selection
   const focused = view.hasFocus() || element.contains(document.activeElement)
   const board = sel instanceof NodeSelection && sel.node.type.name === 'imageBoard'
-  return !props.hidden && focused && e.isEditable && !board && selectionContent(e.state).images.length > 0
+  return !props.hidden && focused && e.isEditable && !board && !(sel instanceof BlockSelection) && selectionContent(e.state).images.length > 0
 }
 
 function imageElement(pos: number) {

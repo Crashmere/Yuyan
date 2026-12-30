@@ -8,6 +8,7 @@ import { growsRange, textRanges } from '../shared/selectionRange'
 import { codeEditorIn } from '../code/editor'
 import { codeSelectionRanges } from '../code/expandSelection'
 import { headingSections } from './sections'
+import { BlockSelection } from './blockSelection'
 import { SectionSelection } from './sectionSelection'
 
 function bounds(selection: Selection) {
@@ -79,9 +80,13 @@ function nextSelection(view: EditorView, selection: Selection): Selection | unde
       add(CellSelection.create(doc, pos))
       continue
     }
+    if (selection instanceof BlockSelection && parent.childCount > 1 && ['column', 'foldContent', 'calloutContent'].includes(parent.type.name)) {
+      add(BlockSelection.create(doc, $from.start(depth), $from.end(depth) - parent.lastChild!.nodeSize))
+    }
     // TextSelection.between skips edge atoms. Select the enclosing node when that would leave
     // part of the original image/block selection out; ordinary text avoids redundant steps.
     if ((content.from > current.from || content.to < current.to || !usable(content))
+      && !['column', 'foldContent', 'calloutContent'].includes(parent.type.name)
       && NodeSelection.isSelectable(parent)) {
       add(NodeSelection.create(doc, pos))
     }

@@ -6,6 +6,7 @@ import { NodeSelection } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import { useEditorContext } from './context'
 import { formatPainterState } from './formatPainter'
+import { BlockSelection } from './blockSelection'
 import { ImageSelection } from './imageSelection'
 import FloatingToolbar from './FloatingToolbar.vue'
 import RemoveSelectionButton from './RemoveSelectionButton.vue'
@@ -28,7 +29,7 @@ function inTable(e: Editor): boolean {
   const selection = e.state.selection
   if (selection instanceof CellSelection) return true
   if (selection instanceof NodeSelection) return selection.node.type.name === 'table'
-  if (selection instanceof ImageSelection) return false
+  if (selection instanceof ImageSelection || selection instanceof BlockSelection) return false
   return e.isActive('table')
 }
 

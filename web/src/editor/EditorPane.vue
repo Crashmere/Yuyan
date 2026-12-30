@@ -373,7 +373,7 @@ async function finish(): Promise<boolean> {
   }
 }
 
-defineExpose({ hasUnfinishedBlocks: () => !!editor.value && hasPendingBlocks(editor.value), flush, finish, setTitle, touched, savedChanges, discard, abandon, capturePosition, escapeSelection: (event: KeyboardEvent) => !!editor.value && escapeSelection(editor.value, event), saveTemplate: () => { if (editor.value) void saveEditorTemplate(editor.value, 'document', title.value) }, saveSnippet: ui.saveSnippet })
+defineExpose({ hasUnfinishedBlocks: () => !!editor.value && hasPendingBlocks(editor.value), flush, finish, setTitle, touched, savedChanges, discard, abandon, capturePosition, escapeSelection: (event: KeyboardEvent) => (editor.value ? escapeSelection(editor.value, event) : false), saveTemplate: () => { if (editor.value) void saveEditorTemplate(editor.value, 'document', title.value) }, saveSnippet: ui.saveSnippet })
 
 // Explicit user choice after a conflict: keep this tab's content on top of the newer revision.
 function overwrite() {

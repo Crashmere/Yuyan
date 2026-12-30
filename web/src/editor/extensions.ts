@@ -23,6 +23,7 @@ import { MarkdownPaste } from './markdownPaste'
 import { Search } from './search'
 import { SlashCommand } from './slash'
 import { DocumentLinks } from './documentLinks'
+import { BlockSelectionExtension } from './blockSelection'
 import { ExpandSelection } from './expandSelection'
 import { HeadingFolds } from './headingFolds'
 import { fixColumnWidths, followColumnBorder, FramedTableView, TableShape } from './tables'
@@ -126,6 +127,7 @@ export function editorExtensions(ui: EditorUi, foldKey?: string, drawingRevision
     BlockContainers,
     Search,
     TableShape,
+    BlockSelectionExtension,
     ExpandSelection,
     HeadingFolds.configure({ key: foldKey }),
     FormatPainter,

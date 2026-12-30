@@ -201,7 +201,7 @@ function keyboard(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <node-view-wrapper class="yy-board-view" :class="{ selected: props.selected }" contenteditable="false" @keydown="keyboard">
+  <node-view-wrapper class="yy-board-view" :class="{ selected: props.selected, 'has-picked': picked.size > 0 }" contenteditable="false" @keydown="keyboard">
     <div v-if="props.selected && editor.isEditable" class="yy-board-toolbar" @mousedown.stop>
       <div class="yy-board-row">
         <strong>图片组合</strong>

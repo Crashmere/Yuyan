@@ -210,6 +210,39 @@
   outline: 2px solid var(--yy-primary);
   outline-offset: 2px;
 }
+.ProseMirror-hideselection::selection,
+.ProseMirror-hideselection *::selection {
+  background: transparent !important;
+}
+.ProseMirror .yy-block-selected:not(li, hr, .yy-codeblock, .yy-highlight-block, .callout, .yy-fold-block, .yy-columns, .yy-table-frame, .yy-board-view, [data-attachment], .yy-drawing, .yy-calendar-node, [data-type='block-math']) {
+  background-color: color-mix(in srgb, var(--yy-primary) 13%, transparent);
+  border-radius: var(--yy-radius-sm);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--yy-primary) 13%, transparent);
+}
+.ProseMirror :is(ul, ol) > li.yy-block-selected {
+  background-color: transparent;
+  box-shadow: none;
+}
+.ProseMirror :is(ul, ol) > li.yy-block-selected::after {
+  content: '';
+  position: absolute;
+  inset: -1px -4px -1px -24px;
+  border-radius: var(--yy-radius);
+  background: color-mix(in srgb, var(--yy-primary) 13%, transparent);
+  pointer-events: none;
+}
+.ProseMirror ul[data-type='taskList'] > li.yy-block-selected::after {
+  left: -4px;
+}
+.ProseMirror hr.yy-block-selected {
+  background-color: color-mix(in srgb, var(--yy-primary) 14%, transparent);
+  border-radius: var(--yy-radius-sm);
+  box-shadow: none;
+}
+.ProseMirror :is(.yy-codeblock, .yy-highlight-block, .callout, .yy-fold-block, .yy-columns, .yy-table-frame, .yy-board-view, [data-attachment], .yy-drawing, .yy-calendar-node, [data-type='block-math']).yy-block-selected {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-primary) 60%, transparent), 0 0 0 5px color-mix(in srgb, var(--yy-primary) 14%, transparent);
+  border-radius: var(--yy-radius);
+}
 .ProseMirror .yy-calendar-node.ProseMirror-selectednode { outline: none; }
 .ProseMirror .selectedCell {
   isolation: isolate;

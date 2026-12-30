@@ -1,5 +1,5 @@
 import { Extension } from '@tiptap/core'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { headingControl, readHeadingFolds, saveHeadingFolds } from '../shared/headingTools'
 import { headingSections, type HeadingSection } from './sections'
@@ -43,6 +43,10 @@ function decorations(sections: HeadingSection[], positions: Set<number>, doc: im
     }, { side: -1, key: `heading:${section.level}:${folded}:${foldable}`, ignoreSelection: true, stopEvent: () => true }))
   }
   return DecorationSet.create(doc, out)
+}
+
+export function foldedHeadingPositions(state: EditorState): ReadonlySet<number> {
+  return foldsKey.getState(state)?.positions ?? new Set<number>()
 }
 
 export function revealHeadingAt(view: EditorView, pos: number) {

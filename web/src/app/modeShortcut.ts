@@ -1,9 +1,12 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 import { toast } from '../ui/toast'
 
-// Capture checks the UI before an Escape handler closes it. A selection command counts as
-// the first press. Other handled keys still belong to their panels.
-export function useModeShortcut(key: string, hint: string | null, eligible: (event: KeyboardEvent) => boolean, run: () => void, onSinglePress?: (event: KeyboardEvent) => boolean) {
+export type ModeSinglePress = 'arm' | 'reset' | false
+
+// Capture checks the UI before an Escape handler closes it. Starting a block/line selection
+// from a caret arms the 0.4s double-press window; canceling an existing selection resets it
+// so fast cancellation never exits the editor unexpectedly.
+export function useModeShortcut(key: string, hint: string | null, eligible: (event: KeyboardEvent) => boolean, run: () => void, onSinglePress?: (event: KeyboardEvent) => ModeSinglePress) {
   let last = -Infinity
   let timer: ReturnType<typeof setTimeout> | undefined
   let dismiss: (() => void) | undefined
@@ -31,14 +34,27 @@ export function useModeShortcut(key: string, hint: string | null, eligible: (eve
     const scopeSelector = `[data-mode-shortcut="${key}"]`
     const scope = e.target instanceof Element && e.target.closest(scopeSelector)
     if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || (e.shiftKey && key === 'Escape') || e.key.toLowerCase() !== key.toLowerCase()
-      || !eligible(e) || (e.target instanceof Element && e.target.closest('.yy-calendar-panel') && !scope) || document.querySelector(`[role="dialog"]:not(${scopeSelector}), [role="menu"], dialog[open], .yy-find, .yy-slash, .yy-doc-link-suggestion, .cm-search, .yy-code-search, .cm-tooltip-autocomplete, .yy-format-painting, .yy-editor-outline .is-reordering, .yy-columns.is-resizing`)) {
+      || !eligible(e) || (e.target instanceof Element && e.target.closest('.yy-calendar-panel') && !scope) || document.querySelector(`[role="dialog"]:not(${scopeSelector}), [role="menu"], dialog[open], .yy-find, .yy-slash, .yy-doc-link-suggestion, .cm-search, .yy-code-search, .cm-tooltip-autocomplete, .yy-format-painting, .yy-editor-outline .is-reordering, .yy-columns.is-resizing, .yy-board-view.has-picked`)) {
       reset()
       return
     }
     // Holding the key does not count as a second press or extend the double-press window.
     if (e.repeat) return
+    // A second press inside the double-press window exits immediately without mutating selection.
+    if ((onSinglePress || scope) && performance.now() - last < 400) {
+      e.preventDefault()
+      e.stopPropagation()
+      reset()
+      run()
+      return
+    }
     // Opted-in block controls join the page sequence before their local handlers stop bubbling.
-    if (onSinglePress?.(e) || scope) {
+    const action = onSinglePress?.(e) ?? false
+    if (action === 'reset') {
+      e.preventDefault()
+      e.stopPropagation()
+      reset()
+    } else if (action === 'arm' || scope) {
       e.preventDefault()
       e.stopPropagation()
       press(false)
